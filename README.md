@@ -1,0 +1,147 @@
+# lanscan
+
+A terminal dashboard for your local network: which devices are on it, what
+they probably are, and a live log of everything that joins or leaves — with a
+desktop notification for each.
+
+```
+lanscan  192.168.18.0/24 on enp6s0                    5 online   7 known
+╭─ Devices ──────────────────────────────╮╭─ Events ─────────────╮
+│   IP            NAME      VENDOR  …    ││ 19:31:02 · watching …│
+│ ● 192.168.18.1  —         Huawei  …    ││ 19:31:04 ▲ joined  … │
+│▎● 192.168.18.8  DESKTOP…  Giga-b… …    ││ 19:33:20 ▼ left    … │
+│ ● 192.168.18.11 archbox   ASRock  …    ││                      │
+│ ○ 192.168.18.12 —         Intel   …    ││                      │
+│ ─────────────────────────────────────  ││                      │
+│ MAC    3c:7c:3f:…                      ││                      │
+│ OS     Microsoft Windows 10            ││                      │
+│ Ports  135/msrpc, 139/netbios-ssn, 445 ││                      │
+│ Seen   since 19:31:04 · 3s ago         ││                      │
+╰────────────────────────────────────────╯╰──────────────────────╯
+tab pane · ↑/↓ move · q quit
+```
+
+## Install
+
+```bash
+make install     # builds, installs to ~/.local/bin, grants CAP_NET_RAW
+```
+
+`lanscan` opens a raw ARP socket, which needs `CAP_NET_RAW`. `make install`
+grants it with `setcap` so you never run the tool as root. If you build in
+place instead, run `make caps` — **the capability is attached to the file, so
+it must be re-applied after every rebuild.**
+
+Optional: install `nmap` for the deep fingerprint of new devices, and
+`libnotify` for desktop notifications. Both are detected at runtime and the
+tool degrades cleanly without them.
+
+## Use
+
+```bash
+lanscan                      # auto-detect the subnet from the default route
+lanscan 192.168.1.0/24       # or name it
+lanscan -headless            # no UI, one line per event on stdout
+```
+
+| Key | Action |
+| --- | --- |
+| `tab` | switch focus between the device list and the event log |
+| `↑`/`↓`, `k`/`j` | move within the focused pane |
+| `pgup`/`pgdn`, `g`/`G` | jump |
+| `q`, `esc` | quit |
+
+Useful flags: `-interval` (sweep period, default 10s), `-miss-threshold`
+(sweeps a device must miss before it counts as offline, default 2),
+`-forget-after` (how long offline devices stay in the table, default 30m),
+`-no-deep-scan`, `-no-notify`, `-nmap-sudo`. `lanscan -h` lists them all.
+
+## Run it in the background
+
+```bash
+make service     # installs and enables a systemd *user* service
+journalctl --user -u lanscan -f
+```
+
+A user service inherits the desktop session's DBus address, so `notify-send`
+works without the `DISPLAY` / `XDG_RUNTIME_DIR` juggling a system-wide unit
+would need.
+
+## How it works
+
+**Presence comes from ARP, not from `nmap` or `ping`.** A single raw socket
+does two jobs at once:
+
+- An **active sweep** broadcasts an ARP request for every address in the
+  subnet, every `-interval`. Requests are spaced 2ms apart, because handing
+  the kernel 254 frames at once makes Wi-Fi drop replies rather than deliver
+  them faster.
+- A **passive listener** reads every ARP packet the interface sees. Devices
+  announce themselves when they join, so joins usually appear *immediately*
+  rather than on the next sweep.
+
+Leaving cannot work the same way. There is no goodbye packet in ARP — the only
+evidence a device is gone is silence when you ask. So departures are detected
+by the sweep, and debounced: a device must miss `-miss-threshold` consecutive
+sweeps before it counts as offline. Without that, Wi-Fi power saving (which
+makes devices skip the occasional ARP reply while very much still connected)
+produces a steady stream of false disconnect alerts.
+
+Genuinely event-driven departure detection only exists at the access point,
+which is where 802.11 deauth frames are visible. That needs the router's
+internals, not a machine sitting on the LAN.
+
+### Identifying devices
+
+No single signal is reliable, so several weak ones are combined:
+
+| Signal | What it gives | Caveat |
+| --- | --- | --- |
+| MAC OUI | vendor | absent for phones (see below) |
+| Locally-administered bit | "this MAC is randomized" | which is itself a strong phone signal |
+| mDNS / NetBIOS / reverse DNS | hostname | depends on the device's privacy settings |
+| ICMP TTL | OS family — 64 Unix-ish, 128 Windows | nothing finer than that |
+| Round-trip latency | wired vs Wi-Fi | <3ms wired, >8ms Wi-Fi; the gap reports as unknown rather than guessing |
+| `nmap -sV -O` open ports | device role | slow; see below |
+
+Modern phones randomize their MAC when joining Wi-Fi, so vendor lookup
+legitimately returns nothing for them — the table says `(randomized MAC)`
+rather than pretending the device is unknown. A device with *no* open ports at
+all is itself strong evidence of a phone or tablet, since they ship locked
+down.
+
+The `nmap` fingerprint takes tens of seconds per host, so it runs **once per
+newly discovered device**, in the background, never on the polling loop. Its
+OS guesses are discarded below 90% accuracy and whenever the host has no open
+ports — nmap emits confident-looking matches across wildly unrelated device
+models in that situation, and they are noise.
+
+OS detection additionally needs root, which `CAP_NET_RAW` on this binary does
+not confer on the `nmap` it spawns. Without it you still get service detection
+and the TTL-based OS family; pass `-nmap-sudo` to run `nmap` under `sudo -n`
+if you want the full fingerprint.
+
+## Layout
+
+| Path | Role |
+| --- | --- |
+| `internal/netif` | interface and subnet detection |
+| `internal/scan` | ARP sweep and passive listener |
+| `internal/probe` | ICMP latency/TTL, hostname lookup, nmap deep scan |
+| `internal/device` | the per-device record and every inference heuristic |
+| `internal/monitor` | the state machine: debounce, events, probe scheduling |
+| `internal/ui` | the bubbletea dashboard |
+| `internal/mocks` | shared test doubles for the `Scanner` and `Prober` interfaces |
+
+All device state lives in one goroutine (`monitor.Run`) and changes only in
+response to messages. Probes run concurrently and report back over channels,
+so nothing slow ever blocks the state machine or the UI.
+
+`monitor` depends on the `Scanner` and `Prober` interfaces rather than on
+`scan` and `probe` directly, so the state machine can be driven by the fakes in
+`internal/mocks` — the real ones need a raw socket and root.
+
+```bash
+make test              # go test ./...
+go test ./... -race    # the monitor is concurrent; this is the one that matters
+```
