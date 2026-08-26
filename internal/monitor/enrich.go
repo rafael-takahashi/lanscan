@@ -22,6 +22,7 @@ const (
 type probeResult struct {
 	key      string
 	ping     *probe.PingResult
+	pingErr  error
 	hostname *string
 	deep     *probe.Result
 	deepDone bool
@@ -46,6 +47,7 @@ func (m *Monitor) schedulePing(ctx context.Context, target *device.Device, mode 
 		defer cancel()
 		result, err := m.prober.Ping(probeCtx, ip, m.cfg.ProbeTimeout)
 		if err != nil {
+			m.report(ctx, probeResult{key: key, pingErr: err})
 			return
 		}
 		m.report(ctx, probeResult{key: key, ping: &result})
@@ -99,8 +101,22 @@ func (m *Monitor) applyProbe(result probeResult) {
 		return
 	}
 	applyPing(target, result.ping)
+	m.reportPingFailure(result.pingErr)
 	m.applyHostname(target, result)
 	m.applyDeepScan(target, result)
+}
+
+// reportPingFailure surfaces a broken latency probe once. Without it an empty
+// LINK/LAT column is indistinguishable from a device that simply hasn't been
+// measured yet; with it, the reason appears in the log. Repeating it every
+// sweep would drown the log, so only the first failure is reported.
+func (m *Monitor) reportPingFailure(err error) {
+	if err == nil || m.pingFailureReported {
+		return
+	}
+	m.pingFailureReported = true
+	m.emit(Event{Kind: EventError, At: time.Now(),
+		Text: "latency probe failing, LINK/LAT will stay empty: " + err.Error()})
 }
 
 func applyPing(target *device.Device, ping *probe.PingResult) {

@@ -39,6 +39,9 @@ type Monitor struct {
 	// bursts from chatty hosts, and one probe goroutine per sighting would be
 	// unbounded.
 	nextPing map[string]time.Time
+	// pingFailureReported keeps a broken latency probe to one log line rather
+	// than one per device per sweep.
+	pingFailureReported bool
 }
 
 func New(ifi *netif.Iface, scanner Scanner, prober Prober, cfg Config) *Monitor {

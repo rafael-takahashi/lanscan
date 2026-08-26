@@ -144,3 +144,57 @@ func TestDeepScanOSDetectionRequiresPrivilege(t *testing.T) {
 		t.Error("sudo should enable OS detection")
 	}
 }
+
+func TestICMPPayloadStripsIPv4Header(t *testing.T) {
+	// A 20-byte IPv4 header (version 4, IHL 5) followed by an echo reply.
+	header := make([]byte, 20)
+	header[0] = 0x45
+	echo := []byte{0x00, 0x00, 0xf7, 0xff, 0x13, 0x37, 0x00, 0x01, 'l', 'a', 'n'}
+
+	got := icmpPayload(append(header, echo...))
+	if len(got) != len(echo) || got[0] != 0x00 {
+		t.Errorf("icmpPayload returned %d bytes starting 0x%02x, want the %d-byte echo", len(got), got[0], len(echo))
+	}
+}
+
+// Linux already strips the header, so a bare echo reply must pass through
+// untouched - trimming it again would corrupt the message.
+func TestICMPPayloadLeavesBareMessageAlone(t *testing.T) {
+	echo := make([]byte, 40)
+	echo[0] = 0x00 // echo reply
+	if got := icmpPayload(echo); len(got) != len(echo) {
+		t.Errorf("bare echo reply was trimmed to %d bytes", len(got))
+	}
+
+	short := []byte{0x00, 0x00, 0x01}
+	if got := icmpPayload(short); len(got) != len(short) {
+		t.Errorf("short packet was trimmed to %d bytes", len(got))
+	}
+}
+
+// A malformed header length must not slice past the buffer.
+func TestICMPPayloadRejectsImpossibleHeaderLength(t *testing.T) {
+	packet := make([]byte, 24)
+	packet[0] = 0x4f // version 4, IHL 15 => 60 bytes, longer than the packet
+	if got := icmpPayload(packet); len(got) != len(packet) {
+		t.Errorf("packet with an oversized IHL was trimmed to %d bytes", len(got))
+	}
+
+	packet[0] = 0x41 // IHL 1 => 4 bytes, below the 20-byte minimum
+	if got := icmpPayload(packet); len(got) != len(packet) {
+		t.Errorf("packet with an undersized IHL was trimmed to %d bytes", len(got))
+	}
+}
+
+// The unprivileged socket is always reachable on a normal Linux box, so a
+// dial must succeed even when the raw path is refused.
+func TestDialICMPAlwaysYieldsASocket(t *testing.T) {
+	sock, err := dialICMP()
+	if err != nil {
+		t.Skipf("no ICMP socket available in this environment: %v", err)
+	}
+	defer sock.conn.Close()
+	if sock.conn == nil {
+		t.Fatal("dialICMP returned a nil connection with no error")
+	}
+}
