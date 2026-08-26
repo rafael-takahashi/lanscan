@@ -8,3 +8,4 @@
 - Functions, interfaces and variable names MUST be greppable (avoid generic names like `data` or `handler`).
 - TDD is required. Every function should have corresponding tests, especially edge cases. Test mocks should be centralized in mock intefaces/structs, not inline stubs.
 - Keep/Add only comments that provide implementation decisions and reasoning as useful context.
+- Follow conventional commits
