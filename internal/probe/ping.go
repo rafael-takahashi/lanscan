@@ -4,7 +4,7 @@ package probe
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"net"
 	"net/netip"
 	"os"
@@ -55,24 +55,34 @@ type icmpSocket struct {
 }
 
 // dialICMP prefers a raw ICMP socket (available with CAP_NET_RAW, which we
-// already hold for ARP) because only that exposes the reply's TTL. Where that
-// is refused it falls back to an unprivileged ICMP datagram socket, which
-// still measures latency but reports TTL 0.
+// already hold for ARP) because only that exposes the reply's TTL.
+//
+// Any failure of the raw path falls back to the unprivileged ICMP datagram
+// socket, which still measures latency but reports TTL 0. Failing outright
+// here would leave the latency column permanently empty on any kernel that
+// refuses one of the raw socket options.
 func dialICMP() (icmpSocket, error) {
-	conn, err := icmp.ListenPacket("ip4:icmp", "0.0.0.0")
-	if err == nil {
-		// Ask the kernel to hand us the received TTL alongside each packet.
-		if err := conn.IPv4PacketConn().SetControlMessage(ipv4.FlagTTL, true); err != nil {
-			conn.Close()
-			return icmpSocket{}, err
-		}
-		return icmpSocket{conn: conn, raw: true}, nil
+	if sock, err := dialRawICMP(); err == nil {
+		return sock, nil
 	}
-	if !errors.Is(err, os.ErrPermission) {
+	conn, err := icmp.ListenPacket("udp4", "0.0.0.0")
+	if err != nil {
+		return icmpSocket{}, fmt.Errorf("no usable ICMP socket: %w", err)
+	}
+	return icmpSocket{conn: conn}, nil
+}
+
+func dialRawICMP() (icmpSocket, error) {
+	conn, err := icmp.ListenPacket("ip4:icmp", "0.0.0.0")
+	if err != nil {
 		return icmpSocket{}, err
 	}
-	conn, err = icmp.ListenPacket("udp4", "0.0.0.0")
-	return icmpSocket{conn: conn}, err
+	// Ask the kernel to hand us the received TTL alongside each packet.
+	if err := conn.IPv4PacketConn().SetControlMessage(ipv4.FlagTTL, true); err != nil {
+		conn.Close()
+		return icmpSocket{}, err
+	}
+	return icmpSocket{conn: conn, raw: true}, nil
 }
 
 func (s icmpSocket) applyDeadline(ctx context.Context, timeout time.Duration) error {
@@ -109,7 +119,7 @@ func (s icmpSocket) awaitEchoReply(ctx context.Context, ip netip.Addr, sentAt ti
 			return PingResult{}, err
 		}
 		// A raw socket sees every ICMP packet on the host, not just ours.
-		if peer != ip || !s.isOwnEchoReply(buf[:n]) {
+		if peer != ip || !s.isOwnEchoReply(icmpPayload(buf[:n])) {
 			continue
 		}
 		return PingResult{LatencyMS: elapsedMS(sentAt), TTL: ttl}, nil
@@ -146,6 +156,26 @@ func (s icmpSocket) readPacket(buf []byte) (n, ttl int, peer netip.Addr, err err
 	}
 	peer, _ = netip.AddrFromSlice(addrToIP(src).To4())
 	return n, ttl, peer, nil
+}
+
+const ipv4MinHeaderLen = 20
+
+// icmpPayload strips a leading IPv4 header when the socket includes one.
+// Linux hands raw ICMP reads over without it, but that is not universal, and a
+// header left in place makes every reply fail to parse - which shows up as a
+// permanently empty latency column rather than as an error.
+//
+// An ICMP echo reply begins with type 0, so a leading nibble of 4 can only be
+// an IP header, never the message itself.
+func icmpPayload(b []byte) []byte {
+	if len(b) <= ipv4MinHeaderLen || b[0]>>4 != 4 {
+		return b
+	}
+	headerLen := int(b[0]&0x0f) * 4
+	if headerLen < ipv4MinHeaderLen || headerLen >= len(b) {
+		return b
+	}
+	return b[headerLen:]
 }
 
 func addrToIP(a net.Addr) net.IP {

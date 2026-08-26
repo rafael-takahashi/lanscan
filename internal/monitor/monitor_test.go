@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"strings"
 	"testing"
 	"time"
 
@@ -518,5 +519,39 @@ func TestDevicesReturnsNilOnCancelledContext(t *testing.T) {
 	cancel()
 	if got := m.Devices(ctx); got != nil {
 		t.Errorf("Devices = %+v, want nil for a cancelled context", got)
+	}
+}
+
+// A silently failing latency probe is indistinguishable from a device that
+// hasn't been measured yet, so the first failure must reach the log.
+func TestPingFailureIsReportedOnce(t *testing.T) {
+	m, _, _ := newTestMonitor(fastConfig())
+	tracked := trackDevice(m, onlinePeer())
+	failure := errors.New("no usable ICMP socket")
+
+	for i := 0; i < 4; i++ {
+		m.applyProbe(probeResult{key: tracked.Key(), pingErr: failure})
+	}
+
+	events := drainEvents(m)
+	if len(events) != 1 {
+		t.Fatalf("got %d events for repeated ping failures, want exactly 1", len(events))
+	}
+	if events[0].Kind != EventError {
+		t.Errorf("event kind = %v, want EventError", events[0].Kind)
+	}
+	if !strings.Contains(events[0].Text, failure.Error()) {
+		t.Errorf("event text %q does not carry the underlying error", events[0].Text)
+	}
+}
+
+func TestSuccessfulPingReportsNothing(t *testing.T) {
+	m, _, _ := newTestMonitor(fastConfig())
+	tracked := trackDevice(m, onlinePeer())
+
+	m.applyProbe(probeResult{key: tracked.Key(), ping: &probe.PingResult{LatencyMS: 1.2}})
+
+	if events := drainEvents(m); len(events) != 0 {
+		t.Errorf("a successful ping produced events: %+v", events)
 	}
 }
