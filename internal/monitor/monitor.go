@@ -128,8 +128,10 @@ func (m *Monitor) dispatch(ctx context.Context, sweepTick <-chan time.Time) erro
 
 func startupNotice(ifi *netif.Iface) string {
 	notice := "watching " + ifi.Prefix.String() + " on " + ifi.Name
-	if source := oui.Source(); source != "" {
-		notice += " · vendors from " + source
+	// Naming the database file would double the length of this line in a
+	// narrow log pane; whether vendors resolve at all is the useful part.
+	if oui.Source() == "" {
+		notice += " · no vendor database found"
 	}
 	return notice
 }

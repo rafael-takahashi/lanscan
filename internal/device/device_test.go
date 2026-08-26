@@ -35,12 +35,21 @@ func TestRandomizedMAC(t *testing.T) {
 
 func TestVendorLabel(t *testing.T) {
 	randomized := Device{MAC: mustMAC(t, "02:11:22:33:44:55")}
-	if got := randomized.VendorLabel(); got != "(randomized MAC)" {
+	if got := randomized.VendorLabel(); got != "randomized" {
 		t.Errorf("randomized: got %q", got)
 	}
 	known := Device{MAC: mustMAC(t, "00:0c:29:11:22:33"), Vendor: "VMware"}
 	if got := known.VendorLabel(); got != "VMware" {
 		t.Errorf("known vendor: got %q", got)
+	}
+	// The table form must be the shortened one; the column is too narrow for
+	// the registry's legal-entity names.
+	verbose := Device{MAC: mustMAC(t, "00:0c:29:11:22:33"), Vendor: "Huawei Technologies Co.,Ltd"}
+	if got := verbose.VendorLabel(); got != "Huawei" {
+		t.Errorf("VendorLabel = %q, want the shortened name", got)
+	}
+	if got := verbose.VendorDetail(); got != "Huawei Technologies Co.,Ltd" {
+		t.Errorf("VendorDetail = %q, want the full registry name", got)
 	}
 	noMAC := Device{}
 	if got := noMAC.VendorLabel(); got != "-" {
@@ -87,20 +96,20 @@ func TestType(t *testing.T) {
 		d    Device
 		want string
 	}{
-		{"gateway wins over everything", Device{IsGateway: true, OpenPorts: []Port{{Number: 53}}}, "Router / gateway"},
+		{"gateway wins over everything", Device{IsGateway: true, OpenPorts: []Port{{Number: 53}}}, "Router"},
 		{"self", Device{IsSelf: true}, "This machine"},
-		{"windows via smb", Device{OpenPorts: []Port{{Number: 445}}}, "PC (Windows file sharing)"},
+		{"windows via smb", Device{OpenPorts: []Port{{Number: 445}}}, "Windows PC"},
 		{"printer", Device{OpenPorts: []Port{{Number: 9100}}}, "Printer"},
-		{"iphone port beats ssh", Device{OpenPorts: []Port{{Number: 22}, {Number: 62078}}}, "iPhone / iPad"},
+		{"iphone port beats ssh", Device{OpenPorts: []Port{{Number: 22}, {Number: 62078}}}, "iPhone/iPad"},
 		{
 			"scanned, no ports, randomized MAC reads as a phone",
 			Device{DeepScanned: true, MAC: mustMAC(t, "02:11:22:33:44:55")},
-			"Phone / tablet",
+			"Phone/tablet",
 		},
 		{
 			"unscanned randomized MAC on wifi is only a guess",
 			Device{MAC: mustMAC(t, "02:11:22:33:44:55"), LatencyMS: 15},
-			"Phone / tablet?",
+			"Phone/tablet?",
 		},
 		{"nothing known", Device{LatencyMS: -1}, ""},
 	}
@@ -128,8 +137,8 @@ func TestLabelFallbackChain(t *testing.T) {
 	if got := (&Device{IP: ip, Hostname: "nas"}).Label(); got != "nas" {
 		t.Errorf("hostname should win, got %q", got)
 	}
-	if got := (&Device{IP: ip, Vendor: "Intel"}).Label(); got != "Intel" {
-		t.Errorf("vendor should be next, got %q", got)
+	if got := (&Device{IP: ip, Vendor: "Intel Corporate"}).Label(); got != "Intel" {
+		t.Errorf("vendor should be next, and shortened, got %q", got)
 	}
 	if got := (&Device{IP: ip, LatencyMS: -1}).Label(); got != "192.168.1.5" {
 		t.Errorf("IP is the last resort, got %q", got)

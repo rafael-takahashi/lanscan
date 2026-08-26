@@ -5,8 +5,9 @@ package device
 import (
 	"net"
 	"net/netip"
-	"strings"
 	"time"
+
+	"lanscan/internal/oui"
 )
 
 // Status is a device's presence on the network.
@@ -85,18 +86,33 @@ func (d *Device) RandomizedMAC() bool {
 	return len(d.MAC) == 6 && d.MAC[0]&0x02 != 0
 }
 
-// VendorLabel is the vendor name, or an explanation of why there isn't one.
+// randomizedVendorLabel explains an absent vendor rather than leaving the
+// column blank: a locally administered MAC is a deliberate privacy feature,
+// not a lookup failure.
+const randomizedVendorLabel = "randomized"
+
+// VendorLabel is the table form: the manufacturer with registry boilerplate
+// stripped, or an explanation of why there isn't one.
 func (d *Device) VendorLabel() string {
 	switch {
 	case d.Vendor != "":
-		return d.Vendor
+		return oui.Shorten(d.Vendor)
 	case d.RandomizedMAC():
-		return "(randomized MAC)"
+		return randomizedVendorLabel
 	case len(d.MAC) != 6:
 		return "-"
 	default:
 		return "(unknown)"
 	}
+}
+
+// VendorDetail is the full registry name, for the detail pane where there is
+// room to show what the table had to abbreviate.
+func (d *Device) VendorDetail() string {
+	if d.Vendor != "" {
+		return d.Vendor
+	}
+	return d.VendorLabel()
 }
 
 // Latency thresholds for the link-type heuristic. Wired paths on a LAN answer
@@ -158,7 +174,7 @@ func (d *Device) Type() string {
 func (d *Device) roleOnNetwork() string {
 	switch {
 	case d.IsGateway:
-		return "Router / gateway"
+		return "Router"
 	case d.IsSelf:
 		return "This machine"
 	default:
@@ -175,22 +191,21 @@ func (d *Device) typeFromSilence() string {
 	}
 	switch {
 	case d.RandomizedMAC():
-		return "Phone / tablet"
+		return "Phone/tablet"
 	case d.Connection() == ConnWiFi:
-		return "Wi-Fi client (no services)"
+		return "Wi-Fi client"
 	default:
-		return "Client (no services)"
+		return "Client"
 	}
 }
 
 func (d *Device) typeFromWeakSignals() string {
 	if d.RandomizedMAC() && d.Connection() == ConnWiFi {
-		return "Phone / tablet?"
+		return "Phone/tablet?"
 	}
-	if family := d.OSFamily(); family != "" {
-		return strings.TrimSuffix(family, "?") + " host?"
-	}
-	return ""
+	// The OS family already carries its own uncertainty marker, and the TYPE
+	// column is too narrow to spend six cells on the word "host".
+	return d.OSFamily()
 }
 
 // portSignatures maps a distinctive open port to what it implies. Order
@@ -199,20 +214,20 @@ var portSignatures = []struct {
 	port int
 	kind string
 }{
-	{62078, "iPhone / iPad"},
+	{62078, "iPhone/iPad"},
 	{9100, "Printer"},
 	{631, "Printer"},
 	{515, "Printer"},
-	{8009, "Chromecast / Android TV"},
-	{7000, "Apple device"},
-	{5000, "Apple device"},
-	{445, "PC (Windows file sharing)"},
-	{139, "PC (Windows file sharing)"},
-	{135, "PC (Windows)"},
-	{5357, "PC (Windows)"},
-	{3389, "PC (Windows RDP)"},
-	{548, "Mac / NAS (AFP)"},
-	{22, "Linux/Unix host (SSH)"},
+	{8009, "Chromecast"},
+	{7000, "Apple"},
+	{5000, "Apple"},
+	{445, "Windows PC"},
+	{139, "Windows PC"},
+	{135, "Windows PC"},
+	{5357, "Windows PC"},
+	{3389, "Windows PC"},
+	{548, "Mac / NAS"},
+	{22, "Linux (SSH)"},
 	{53, "DNS server"},
 }
 
@@ -235,8 +250,8 @@ func (d *Device) Label() string {
 	if d.Hostname != "" {
 		return d.Hostname
 	}
-	if v := d.Vendor; v != "" {
-		return v
+	if d.Vendor != "" {
+		return oui.Shorten(d.Vendor)
 	}
 	if t := d.Type(); t != "" {
 		return t
