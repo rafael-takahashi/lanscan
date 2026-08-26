@@ -44,31 +44,92 @@ func TestTruncateStyled(t *testing.T) {
 	}
 }
 
-// Columns must fill the pane exactly: any drift shows up as a ragged right
-// edge or a wrapped row.
-func TestLayoutColumnsFitsWidth(t *testing.T) {
-	for _, w := range []int{40, 60, 80, 120, 200} {
-		cols := layoutColumns(w)
-		total := 1 // selection marker
-		for _, c := range cols {
-			total += c.width + 1
-		}
-		if total > w+1 {
-			t.Errorf("width %d: columns total %d, overflows", w, total)
-		}
-		if w >= 60 && len(cols) != 7 {
-			t.Errorf("width %d: got %d columns, want all 7", w, len(cols))
+func sampleDevices() []device.Device {
+	return []device.Device{
+		{IP: netip.MustParseAddr("192.168.18.1"), Hostname: "_gateway",
+			Vendor: "Huawei Technologies Co.,Ltd", IsGateway: true, LatencyMS: 0.42},
+		{IP: netip.MustParseAddr("192.168.18.8"), Hostname: "DESKTOP-1UCSPP4",
+			Vendor: "Giga-byte Technology Co.,Ltd.", LatencyMS: 0.31},
+	}
+}
+
+// Columns must never overflow: any drift shows up as a ragged right edge or a
+// wrapped row.
+func TestLayoutColumnsNeverOverflows(t *testing.T) {
+	for _, w := range []int{30, 40, 60, 64, 70, 80, 120, 200} {
+		cols := layoutColumns(w, sampleDevices())
+		if got := totalWidth(cols); got > w+1 {
+			t.Errorf("width %d: columns total %d, overflows", w, got)
 		}
 	}
 }
 
+// Latency is a headline reading, so it must survive at realistic pane widths
+// rather than being the first thing dropped.
+func TestLayoutColumnsKeepsLatencyAtRealisticWidths(t *testing.T) {
+	for _, w := range []int{64, 70, 80, 120} {
+		cols := layoutColumns(w, sampleDevices())
+		if len(cols) != 7 {
+			t.Errorf("width %d: got %d columns, want all 7 including LAT", w, len(cols))
+		}
+	}
+}
+
+// A column must never be stretched far past its content; trailing whitespace
+// reads better than a vendor column half the table wide.
+func TestLayoutColumnsRespectMaximums(t *testing.T) {
+	cols := layoutColumns(400, sampleDevices())
+	for _, c := range cols {
+		if c.width > c.max {
+			t.Errorf("column %q grew to %d, past its max of %d", c.title, c.width, c.max)
+		}
+	}
+}
+
+// Sizing follows the data: a table of short hostnames must not reserve the
+// same NAME width as one holding a long one.
+func TestLayoutColumnsSizesNameToContent(t *testing.T) {
+	short := []device.Device{{IP: netip.MustParseAddr("192.168.18.1"), Hostname: "nas", LatencyMS: -1}}
+	long := []device.Device{{IP: netip.MustParseAddr("192.168.18.1"), Hostname: "a-very-long-hostname-here", LatencyMS: -1}}
+
+	shortName := layoutColumns(64, short)[2]
+	longName := layoutColumns(64, long)[2]
+	if shortName.width >= longName.width {
+		t.Errorf("NAME did not size to content: short=%d long=%d", shortName.width, longName.width)
+	}
+}
+
+// Squeezing a flexible column is always preferable to losing one outright.
+func TestLayoutColumnsShrinksBeforeDropping(t *testing.T) {
+	cols := layoutColumns(66, sampleDevices())
+	if len(cols) != 7 {
+		t.Fatalf("got %d columns at width 66, want 7", len(cols))
+	}
+	name := cols[2]
+	if name.width < name.min {
+		t.Errorf("NAME shrank to %d, below its min of %d", name.width, name.min)
+	}
+}
+
 func TestLayoutColumnsDropsColumnsWhenNarrow(t *testing.T) {
-	cols := layoutColumns(24)
+	cols := layoutColumns(24, sampleDevices())
 	if len(cols) >= 7 {
 		t.Errorf("narrow pane kept %d columns; expected some to be dropped", len(cols))
 	}
 	if len(cols) < 3 {
 		t.Errorf("dropped too far: %d columns left", len(cols))
+	}
+}
+
+func TestLayoutColumnsHandlesEmptyTable(t *testing.T) {
+	cols := layoutColumns(64, nil)
+	if len(cols) != 7 {
+		t.Errorf("got %d columns for an empty table, want 7", len(cols))
+	}
+	for _, c := range cols {
+		if c.width < c.min {
+			t.Errorf("column %q is %d wide, below its min of %d", c.title, c.width, c.min)
+		}
 	}
 }
 

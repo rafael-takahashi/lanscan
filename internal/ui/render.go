@@ -8,15 +8,16 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"lanscan/internal/device"
-	"lanscan/internal/monitor"
 )
 
 // Layout constants. The left pane gets the larger share because the device
 // table carries more columns than the log needs.
 const (
-	leftShare    = 0.62
+	// The log wraps rather than truncating, so it tolerates a narrower pane
+	// than the table, which cannot wrap.
+	leftShare    = 0.68
 	minPaneWidth = 28
-	detailHeight = 8 // lines reserved at the foot of the device pane
+	detailHeight = 8 // rule plus six fields, at the foot of the device pane
 	minHeight    = 12
 	minWidth     = 60
 	// minTableHeight is the fewest rows worth showing before the detail box
@@ -105,7 +106,7 @@ func (m Model) devicePane(w, h int) string {
 }
 
 func (m Model) deviceRows(w, tableHeight int) []string {
-	cols := layoutColumns(w)
+	cols := layoutColumns(w, m.devices)
 	lines := []string{styHeader.Render(renderRow(cols, headerCells()))}
 	if len(m.devices) == 0 {
 		return append(lines, styMuted.Render("no devices seen yet — first sweep in progress"))
@@ -134,39 +135,123 @@ func (m Model) deviceRow(cols []column, index int) string {
 	return " " + row
 }
 
-// column describes one table column and how it grows with available width.
+// column describes one table column and the range it may occupy. Fixed widths
+// don't work here: an IP is 12 cells on one network and 15 on another, and a
+// column padded to its worst case steals room from the one column that holds
+// arbitrary text (NAME).
 type column struct {
 	title  string
-	width  int
-	weight int // share of leftover width; 0 means fixed
+	width  int // current, always between min and max
+	min    int
+	max    int
+	weight int // share of leftover width; 0 means it never grows past content
 }
 
-func layoutColumns(w int) []column {
+// baseColumns declares the bounds. Vendor and type are tightly bounded now
+// that their labels are short, so spare width goes to NAME.
+func baseColumns() []column {
+	return []column{
+		{title: "", min: 1, max: 1},
+		{title: "IP", min: 9, max: 15},
+		{title: "NAME", min: 4, max: 28, weight: 6},
+		{title: "VENDOR", min: 6, max: 14, weight: 1}, // fits "randomized"
+		{title: "TYPE", min: 4, max: 14, weight: 1},   // fits "Phone/tablet"
+		{title: "LINK", min: 4, max: 8},               // fits "Ethernet"
+		{title: "LAT", min: 3, max: 7},                // fits "0.42ms"
+	}
+}
+
+// layoutColumns sizes the table to the rows it will actually show, then fits
+// the result to the available width.
+func layoutColumns(w int, devices []device.Device) []column {
 	cols := baseColumns()
-	fixed, weights := 0, 0
+	sizeToContent(cols, devices)
+	if spare := w - totalWidth(cols); spare >= 0 {
+		return growColumns(cols, spare)
+	}
+	cols = shrinkColumns(cols, w)
+	return dropColumns(cols, w-totalWidth(cols))
+}
+
+// totalWidth counts each column plus its trailing separator, and the leading
+// selection marker.
+func totalWidth(cols []column) int {
+	total := 1
 	for _, c := range cols {
-		fixed += c.width + 1 // trailing separator space
+		total += c.width + 1
+	}
+	return total
+}
+
+func sizeToContent(cols []column, devices []device.Device) {
+	for i := range cols {
+		cols[i].width = clamp(lipgloss.Width(cols[i].title), cols[i].min, cols[i].max)
+	}
+	for _, d := range devices {
+		widenFor(cols, deviceCells(d))
+	}
+}
+
+func widenFor(cols []column, cells []string) {
+	for i := range cols {
+		if i >= len(cells) {
+			return
+		}
+		if cell := lipgloss.Width(cells[i]); cell > cols[i].width {
+			cols[i].width = min(cell, cols[i].max)
+		}
+	}
+}
+
+// growColumns hands leftover width to the columns whose content varies most,
+// never past their maximum - trailing whitespace reads better than a column
+// stretched far wider than anything in it.
+func growColumns(cols []column, spare int) []column {
+	weights := 0
+	for _, c := range cols {
 		weights += c.weight
 	}
-	// The leading selection marker costs one more cell.
-	spare := w - fixed - 1
-	if spare >= 0 {
-		return growColumns(cols, spare, weights)
-	}
-	return dropColumns(cols, spare)
-}
-
-// growColumns hands leftover width to the columns whose content varies most.
-func growColumns(cols []column, spare, weights int) []column {
 	if spare == 0 || weights == 0 {
 		return cols
 	}
 	for i := range cols {
-		if cols[i].weight > 0 {
-			cols[i].width += spare * cols[i].weight / weights
+		if cols[i].weight == 0 {
+			continue
 		}
+		cols[i].width = min(cols[i].width+spare*cols[i].weight/weights, cols[i].max)
 	}
 	return cols
+}
+
+// shrinkColumns reclaims width from the flexible columns before any column is
+// dropped: a truncated name is far better than a missing latency reading.
+func shrinkColumns(cols []column, w int) []column {
+	for over := totalWidth(cols) - w; over > 0; over = totalWidth(cols) - w {
+		widest := widestShrinkable(cols)
+		if widest < 0 {
+			return cols
+		}
+		cols[widest].width--
+	}
+	return cols
+}
+
+// widestShrinkable picks the least important column that still has room to
+// give: weight declares how much a column benefits from extra width, so the
+// lowest weight surrenders first. Without this the widest column is squeezed,
+// which is exactly backwards - NAME is widest precisely because it holds the
+// most identifying text.
+func widestShrinkable(cols []column) int {
+	found, bestWeight, bestWidth := -1, 0, 0
+	for i, c := range cols {
+		if c.weight == 0 || c.width <= c.min {
+			continue
+		}
+		if found < 0 || c.weight < bestWeight || (c.weight == bestWeight && c.width > bestWidth) {
+			found, bestWeight, bestWidth = i, c.weight, c.width
+		}
+	}
+	return found
 }
 
 // dropColumns sheds the least important columns, from the right, until the
@@ -177,18 +262,6 @@ func dropColumns(cols []column, spare int) []column {
 		cols = cols[:len(cols)-1]
 	}
 	return cols
-}
-
-func baseColumns() []column {
-	return []column{
-		{title: "", width: 1},
-		{title: "IP", width: 15},
-		{title: "NAME", width: 8, weight: 3},
-		{title: "VENDOR", width: 6, weight: 3},
-		{title: "TYPE", width: 6, weight: 4},
-		{title: "LINK", width: 8}, // fits "Ethernet"
-		{title: "LAT", width: 6},  // fits "0.00ms" / "15.2ms"
-	}
 }
 
 func renderRow(cols []column, cells []string) string {
@@ -253,9 +326,12 @@ func (m Model) detail(w, h int) string {
 		return fill([]string{rule}, h)
 	}
 	selected := m.devices[m.cursor]
+	// The detail pane carries the full values the table had to abbreviate.
 	lines := []string{
 		rule,
 		field("MAC", macDetail(selected), w),
+		field("Vendor", selected.VendorDetail(), w),
+		field("Type", firstNonEmpty(selected.Type(), "unknown"), w),
 		field("OS", firstNonEmpty(selected.OSFamily(), "unknown"), w),
 		field("Ports", ports(selected), w),
 		field("Seen", seen(selected), w),
@@ -325,42 +401,3 @@ func ago(t time.Time) string {
 
 // logHeight is the number of event lines currently visible.
 func (m Model) logHeight() int { return max(1, m.height-2-3) }
-
-func (m Model) logPane(w, h int) string {
-	if len(m.log) == 0 {
-		return fill([]string{styMuted.Render("no events yet")}, h)
-	}
-	off := m.logOff
-	if m.logStick {
-		off = max(0, len(m.log)-h)
-	}
-	off = clamp(off, 0, max(0, len(m.log)-1))
-
-	lines := make([]string, 0, h)
-	for i := off; i < len(m.log) && len(lines) < h; i++ {
-		lines = append(lines, truncate(renderEvent(m.log[i], w), w))
-	}
-	return fill(lines, h)
-}
-
-func renderEvent(e monitor.Event, w int) string {
-	ts := styMuted.Render(e.At.Format("15:04:05"))
-	switch e.Kind {
-	case monitor.EventJoin:
-		return ts + " " + styOnline.Render("▲ joined ") + eventTarget(e)
-	case monitor.EventLeave:
-		return ts + " " + styOffline.Render("▼ left   ") + eventTarget(e)
-	case monitor.EventError:
-		return ts + " " + styOffline.Render("! ") + e.Text
-	default:
-		return ts + " " + styMuted.Render("· "+e.Text)
-	}
-}
-
-func eventTarget(e monitor.Event) string {
-	s := e.Device.IP.String()
-	if l := e.Device.Label(); l != "" && l != s {
-		s += styMuted.Render(" — " + l)
-	}
-	return s
-}
