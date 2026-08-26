@@ -1,0 +1,15 @@
+[Unit]
+Description=LAN device monitor
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# A user service inherits the desktop session's DBus address, which is what
+# notify-send needs. A system-wide unit would have to fake DISPLAY and
+# XDG_RUNTIME_DIR to get the same result.
+ExecStart=%h/.local/bin/lanscan -headless
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
