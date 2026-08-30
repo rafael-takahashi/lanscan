@@ -19,7 +19,7 @@ func (p Prober) Ping(ctx context.Context, ip netip.Addr, timeout time.Duration) 
 	return Ping(ctx, ip, timeout)
 }
 
-func (p Prober) Hostname(ctx context.Context, ip netip.Addr, timeout time.Duration) string {
+func (p Prober) Hostname(ctx context.Context, ip netip.Addr, timeout time.Duration) NameResult {
 	return Hostname(ctx, ip, timeout)
 }
 

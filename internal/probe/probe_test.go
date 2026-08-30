@@ -3,6 +3,7 @@ package probe
 import (
 	"context"
 	"fmt"
+	"lanscan/internal/device"
 	"net"
 	"net/netip"
 	"os"
@@ -276,5 +277,39 @@ func TestPingFallsBackWhenRawSocketCannotSend(t *testing.T) {
 	_, err := Ping(ctx, netip.MustParseAddr("127.0.0.1"), 500*time.Millisecond)
 	if isSendFailure(err) {
 		t.Fatalf("Ping surfaced a send failure instead of falling back: %v", err)
+	}
+}
+
+// The sources are ranked by how specific their answer is, not by which one
+// replied first: mDNS carries the name the device chose for itself, reverse
+// DNS only whatever the router recorded at lease time.
+func TestFirstResolvedPrefersTheMostSpecificSource(t *testing.T) {
+	cases := []struct {
+		name   string
+		names  []string
+		want   string
+		source device.NameSource
+	}{
+		{"all answered", []string{"iphone", "IPHONE", "iphone.lan"}, "iphone", device.NameSourceMDNS},
+		{"only netbios", []string{"", "DESKTOP", ""}, "DESKTOP", device.NameSourceNetBIOS},
+		{"only the router", []string{"", "", "android-4f2a"}, "android-4f2a", device.NameSourceReverseDNS},
+		{"silence", []string{"", "", ""}, "", device.NameSourceNone},
+	}
+	for _, c := range cases {
+		got := firstResolved(c.names)
+		if got.Name != c.want || got.Source != c.source {
+			t.Errorf("%s: got %+v, want %q from %q", c.name, got, c.want, c.source)
+		}
+	}
+}
+
+// firstResolved indexes into nameSources, so the two must not drift apart.
+func TestFirstResolvedCoversEverySource(t *testing.T) {
+	for i, source := range nameSources {
+		names := make([]string, len(nameSources))
+		names[i] = "host"
+		if got := firstResolved(names); got.Source != source.kind {
+			t.Errorf("source %d: got %q, want %q", i, got.Source, source.kind)
+		}
 	}
 }

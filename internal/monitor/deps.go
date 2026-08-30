@@ -22,7 +22,7 @@ type Scanner interface {
 // as Scanner: pings and nmap runs must be substitutable in tests.
 type Prober interface {
 	Ping(ctx context.Context, ip netip.Addr, timeout time.Duration) (probe.PingResult, error)
-	Hostname(ctx context.Context, ip netip.Addr, timeout time.Duration) string
+	Hostname(ctx context.Context, ip netip.Addr, timeout time.Duration) probe.NameResult
 	DeepScan(ctx context.Context, ip netip.Addr) (probe.Result, error)
 	DeepScanAvailable() bool
 }
