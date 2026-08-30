@@ -193,10 +193,31 @@ func (m *Model) move(delta int) {
 		m.cursor = clamp(m.cursor+delta, 0, max(0, len(m.devices)-1))
 		return
 	}
-	m.logOff = clamp(m.logOff+delta, 0, max(0, len(m.log)-1))
+	m.scrollLog(delta)
+}
+
+// maxLogOffset is the furthest the log can usefully scroll. Beyond it the pane
+// would show blank space under the newest entry, so offsets past it are not
+// positions at all - clamping to len(log)-1 instead let keypresses accumulate
+// somewhere invisible, and every one of them had to be undone before the view
+// moved again.
+func (m Model) maxLogOffset() int {
+	return max(0, len(m.log)-m.logHeight())
+}
+
+// scrollLog moves the log viewport. The offset is resynchronised with the
+// bottom first, because a pinned log follows the newest entry rather than
+// logOff; without this the first keypress after a pinned stretch jumps to
+// wherever the offset happened to be left.
+func (m *Model) scrollLog(delta int) {
+	bottom := m.maxLogOffset()
+	if m.logStick {
+		m.logOff = bottom
+	}
+	m.logOff = clamp(m.logOff+delta, 0, bottom)
 	// Scrolling away from the newest entry unpins the log; scrolling back to
 	// the bottom re-pins it.
-	m.logStick = m.logOff >= max(0, len(m.log)-m.logHeight())
+	m.logStick = m.logOff >= bottom
 }
 
 func (m *Model) moveToStart() {
@@ -213,7 +234,7 @@ func (m *Model) moveToEnd() {
 		m.cursor = max(0, len(m.devices)-1)
 		return
 	}
-	m.logOff = max(0, len(m.log)-m.logHeight())
+	m.logOff = m.maxLogOffset()
 	m.logStick = true
 }
 
