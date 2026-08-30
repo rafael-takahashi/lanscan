@@ -18,7 +18,7 @@ lanscan  192.168.18.0/24 on enp6s0                    5 online   7 known
 │ Ports  135/msrpc, 139/netbios-ssn, 445 ││                      │
 │ Seen   since 19:31:04 · 3s ago         ││                      │
 ╰────────────────────────────────────────╯╰──────────────────────╯
-tab pane · / filter · ↑/↓ move · q quit
+tab pane · / filter · n notify · ↑/↓ move · q quit
 ```
 
 ## Install
@@ -49,6 +49,7 @@ lanscan -headless            # no UI, one line per event on stdout
 | `tab` | switch focus between the device list and the event log |
 | `↑`/`↓`, `k`/`j` | move within the focused pane |
 | `pgup`/`pgdn`, `g`/`G` | jump |
+| `n` | mute or unmute desktop notifications |
 | `/` | filter the focused pane; type to narrow, `enter` to keep it, `esc` to drop it |
 | `q`, `esc` | quit (`esc` clears the filter first) |
 
@@ -58,6 +59,12 @@ hostname, vendor, type, OS, link and status, an event on its text, timestamp
 and the device behind it. Space-separated words are ANDed, so `apple offline`
 means both. Each pane keeps its own query, and its title shows how many of the
 rows survived it.
+
+`n` toggles notifications for the session without restarting: the event log
+keeps every join and leave either way, they just stop interrupting. The footer
+says `notifications off` while muted, and `notify-send unavailable` when the
+command is missing — that one the key cannot fix. Starting with `-no-notify`
+still lets you switch them on later.
 
 Useful flags: `-interval` (sweep period, default 10s), `-miss-threshold`
 (sweeps a device must miss before it counts as offline, default 2),

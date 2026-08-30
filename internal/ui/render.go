@@ -82,13 +82,23 @@ func (m Model) header() string {
 }
 
 func (m Model) footer() string {
-	keys := []string{"tab pane", "/ filter", "↑/↓ move", "q quit"}
+	keys := []string{"tab pane", "/ filter", "n notify", "↑/↓ move", "q quit"}
 	hint := styMuted.Render(strings.Join(keys, "  ·  "))
-	note := ""
-	if !m.notifier.Enabled {
-		note = styWarn.Render("notify-send unavailable")
+	return spread(hint, m.notifyNote(), m.width)
+}
+
+// notifyNote reports notifications only when they are not arriving, and says
+// which of the two reasons applies: one the user chose and can undo with "n",
+// one they cannot.
+func (m Model) notifyNote() string {
+	switch {
+	case !m.notifier.Available:
+		return styWarn.Render("notify-send unavailable")
+	case !m.notifier.Enabled:
+		return styMuted.Render("notifications off")
+	default:
+		return ""
 	}
-	return spread(hint, note, m.width)
 }
 
 // spread renders left and right text on one line, separated by filler.

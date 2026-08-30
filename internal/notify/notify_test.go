@@ -30,6 +30,38 @@ func TestNewFollowsCommandAvailability(t *testing.T) {
 	}
 }
 
+// SetEnabled is the runtime toggle behind the dashboard's "n" key. It may
+// never enable notifications on a machine that cannot send them.
+func TestSetEnabledRespectsAvailability(t *testing.T) {
+	present := Notifier{Available: true}
+	if !present.SetEnabled(true) || !present.Enabled {
+		t.Error("SetEnabled(true) did not enable an available notifier")
+	}
+	if present.SetEnabled(false) || present.Enabled {
+		t.Error("SetEnabled(false) did not disable")
+	}
+
+	missing := Notifier{Available: false}
+	if missing.SetEnabled(true) || missing.Enabled {
+		t.Error("notifications were enabled without notify-send")
+	}
+}
+
+// -no-notify starts the tool silent, but the machine's capability is a
+// separate fact: the dashboard needs it to know the key is worth offering.
+func TestNewRecordsAvailabilityEvenWhenUnwanted(t *testing.T) {
+	_, lookupErr := exec.LookPath(command)
+	installed := lookupErr == nil
+
+	got := New(false)
+	if got.Enabled {
+		t.Error("New(false) should never enable notifications")
+	}
+	if got.Available != installed {
+		t.Errorf("New(false).Available = %v, but %s installed = %v", got.Available, command, installed)
+	}
+}
+
 func TestSendArgs(t *testing.T) {
 	args := sendArgs("Device connected", "192.168.18.5")
 
