@@ -416,7 +416,7 @@ func TestApplyProbeRecordsPingHostnameAndPorts(t *testing.T) {
 	m, _, _ := newTestMonitor(fastConfig())
 	tracked := trackDevice(m, onlinePeer())
 	key := tracked.Key()
-	hostname := "desktop"
+	hostname := probe.NameResult{Name: "desktop", Source: device.NameSourceNetBIOS}
 
 	m.applyProbe(probeResult{key: key, ping: &probe.PingResult{LatencyMS: 0.5, TTL: 128}})
 	m.applyProbe(probeResult{key: key, hostname: &hostname})
@@ -429,8 +429,8 @@ func TestApplyProbeRecordsPingHostnameAndPorts(t *testing.T) {
 	if tracked.LatencyMS != 0.5 || tracked.TTL != 128 {
 		t.Errorf("ping not applied: latency=%v ttl=%d", tracked.LatencyMS, tracked.TTL)
 	}
-	if tracked.Hostname != hostname {
-		t.Errorf("Hostname = %q, want %q", tracked.Hostname, hostname)
+	if tracked.Hostname != hostname.Name {
+		t.Errorf("Hostname = %q, want %q", tracked.Hostname, hostname.Name)
 	}
 	if tracked.OSGuess != "Windows 11" || len(tracked.OpenPorts) != 1 {
 		t.Errorf("deep scan not applied: os=%q ports=%+v", tracked.OSGuess, tracked.OpenPorts)
@@ -623,5 +623,40 @@ func TestObservedDevicesInheritWirelessObserver(t *testing.T) {
 	}
 	if !tracked.LocalWireless {
 		t.Error("device does not know it was observed from a wireless interface")
+	}
+}
+
+// The answering protocol has to survive the trip from the probe goroutine to
+// the device record, or the OS inference downstream never sees it.
+func TestApplyHostnameRecordsTheAnsweringSource(t *testing.T) {
+	m, _, _ := newTestMonitor(fastConfig())
+	tracked := trackDevice(m, onlinePeer())
+
+	m.applyProbe(probeResult{
+		key:      tracked.Key(),
+		hostname: &probe.NameResult{Name: "DESKTOP", Source: device.NameSourceNetBIOS},
+	})
+
+	if tracked.NameSource != device.NameSourceNetBIOS {
+		t.Errorf("NameSource = %q, want NetBIOS", tracked.NameSource)
+	}
+	// A host that answers NetBIOS but never answered a ping still gets an OS
+	// family out of it.
+	if got := tracked.OSFamily(); got != "Windows?" {
+		t.Errorf("OSFamily = %q, want Windows?", got)
+	}
+}
+
+// An empty reply must not overwrite a source we already have, the same way it
+// must not overwrite the name.
+func TestApplyHostnameIgnoresAnUnansweredQuery(t *testing.T) {
+	m, _, _ := newTestMonitor(fastConfig())
+	tracked := trackDevice(m, onlinePeer())
+	tracked.Hostname, tracked.NameSource = "known", device.NameSourceMDNS
+
+	m.applyProbe(probeResult{key: tracked.Key(), hostname: &probe.NameResult{}})
+
+	if tracked.Hostname != "known" || tracked.NameSource != device.NameSourceMDNS {
+		t.Errorf("empty reply clobbered name %q from %q", tracked.Hostname, tracked.NameSource)
 	}
 }

@@ -235,3 +235,30 @@ func TestLabelFallbackChain(t *testing.T) {
 		t.Errorf("IP is the last resort, got %q", got)
 	}
 }
+
+// A Windows host with its firewall dropping ICMP gives us no TTL at all, and
+// is exactly the host that answers NetBIOS. That pairing is the whole reason
+// the name source is worth keeping.
+func TestOSFamilyFallsBackToTheNameSource(t *testing.T) {
+	cases := map[NameSource]string{
+		NameSourceNetBIOS:    "Windows?",
+		NameSourceMDNS:       "",
+		NameSourceReverseDNS: "",
+		NameSourceNone:       "",
+	}
+	for source, want := range cases {
+		d := Device{NameSource: source}
+		if got := d.OSFamily(); got != want {
+			t.Errorf("source %q: got %q, want %q", source, got, want)
+		}
+	}
+}
+
+// Samba answers NetBIOS on Linux, so the hop limit - direct evidence of the IP
+// stack - has to outrank the name protocol whenever we have one.
+func TestOSFamilyPrefersTTLOverTheNameSource(t *testing.T) {
+	d := Device{TTL: 64, NameSource: NameSourceNetBIOS}
+	if got := d.OSFamily(); got != "Linux/Unix?" {
+		t.Errorf("OSFamily = %q, want the TTL reading", got)
+	}
+}

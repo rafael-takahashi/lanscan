@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
+
+	"lanscan/internal/device"
 )
 
 const (
@@ -18,43 +20,63 @@ const (
 	defaultQueryWait = 2 * time.Second
 )
 
-// resolveName is one way of asking a host its name. Which source answers is
-// itself a signal: mDNS is Apple/Linux/Android, NetBIOS is Windows, and plain
-// reverse DNS usually means the router's DHCP table knows the name.
-type resolveName func(context.Context, netip.Addr) string
+// nameSource is one way of asking a host its name, paired with the label for
+// whoever answered. Which source replies is itself a signal about the host,
+// so the winner is reported alongside the name rather than discarded.
+type nameSource struct {
+	kind    device.NameSource
+	resolve func(context.Context, netip.Addr) string
+}
 
-// nameSources are ordered most to least specific; the first answer wins.
-var nameSources = []resolveName{mdnsName, netbiosName, reverseDNS}
+// nameSources are ordered most to least trustworthy, not fastest first. mDNS
+// carries the name the device chose for itself; reverse DNS carries whatever
+// the router recorded at lease time, which is often stale or generic. So a
+// slower, more specific answer still outranks a quick vague one.
+var nameSources = []nameSource{
+	{device.NameSourceMDNS, mdnsName},
+	{device.NameSourceNetBIOS, netbiosName},
+	{device.NameSourceReverseDNS, reverseDNS},
+}
+
+// NameResult is a resolved hostname and the protocol that supplied it.
+type NameResult struct {
+	Name   string
+	Source device.NameSource
+}
 
 // Hostname queries every name source in parallel, because each can time out
-// independently and the slowest must not gate the rest.
-func Hostname(ctx context.Context, ip netip.Addr, timeout time.Duration) string {
+// independently and the slowest must not gate the rest. It waits for all of
+// them: returning on the first reply would rank the sources by latency, and
+// the nearest responder is usually the least specific one.
+func Hostname(ctx context.Context, ip netip.Addr, timeout time.Duration) NameResult {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	return firstNonEmpty(gatherNames(ctx, ip))
+	return firstResolved(gatherNames(ctx, ip))
 }
 
 func gatherNames(ctx context.Context, ip netip.Addr) []string {
 	names := make([]string, len(nameSources))
 	var wg sync.WaitGroup
-	for i, resolve := range nameSources {
+	for i, source := range nameSources {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			names[i] = normalizeName(resolve(ctx, ip))
+			names[i] = normalizeName(source.resolve(ctx, ip))
 		}()
 	}
 	wg.Wait()
 	return names
 }
 
-func firstNonEmpty(values []string) string {
-	for _, v := range values {
-		if v != "" {
-			return v
+// firstResolved picks the most specific source that answered, pairing the name
+// with its origin. names is indexed by nameSources.
+func firstResolved(names []string) NameResult {
+	for i, name := range names {
+		if name != "" {
+			return NameResult{Name: name, Source: nameSources[i].kind}
 		}
 	}
-	return ""
+	return NameResult{}
 }
 
 func normalizeName(name string) string {

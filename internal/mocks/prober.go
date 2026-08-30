@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"lanscan/internal/device"
 	"lanscan/internal/probe"
 )
 
@@ -16,7 +17,7 @@ type Prober struct {
 
 	pingResult probe.PingResult
 	pingErr    error
-	hostname   string
+	hostname   probe.NameResult
 	deepResult probe.Result
 	deepErr    error
 	deepReady  bool
@@ -35,7 +36,7 @@ func (p *Prober) Ping(ctx context.Context, ip netip.Addr, timeout time.Duration)
 	return p.pingResult, p.pingErr
 }
 
-func (p *Prober) Hostname(ctx context.Context, ip netip.Addr, timeout time.Duration) string {
+func (p *Prober) Hostname(ctx context.Context, ip netip.Addr, timeout time.Duration) probe.NameResult {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.hostnames++
@@ -61,10 +62,16 @@ func (p *Prober) SetPing(result probe.PingResult, err error) {
 	p.pingResult, p.pingErr = result, err
 }
 
+// SetHostname stages a name with no particular source, for the many tests
+// that care only that a name arrived.
 func (p *Prober) SetHostname(name string) {
+	p.SetHostnameFrom(name, device.NameSourceReverseDNS)
+}
+
+func (p *Prober) SetHostnameFrom(name string, source device.NameSource) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.hostname = name
+	p.hostname = probe.NameResult{Name: name, Source: source}
 }
 
 func (p *Prober) SetDeepScan(result probe.Result, err error) {

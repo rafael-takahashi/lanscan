@@ -82,9 +82,17 @@ machine. Each has its own policy about when it is worth repeating:
 | `Hostname` | until it succeeds, retried every 5 min | devices often start answering mDNS only later |
 | `DeepScan` | once per device, ever | `nmap -sV -O` costs minutes |
 
-`Hostname` races mDNS, NetBIOS and reverse DNS in parallel and takes the first
-answer — each can time out independently, and *which* source replies is itself
-a hint about the OS.
+`Hostname` asks mDNS, NetBIOS and reverse DNS concurrently — each can time out
+independently, so in parallel the cost is the slowest rather than the sum — and
+then waits for all three and keeps the most specific answer. Ranking by arrival
+would be worse: the router usually replies first, from its DHCP table, with a
+staler name than the device would give for itself.
+
+*Which* source answered is kept too, as `Device.NameSource`. Only a Windows
+networking stack answers NetBIOS, and Windows also drops ICMP echo by default —
+so the hosts that leave `OSFamily` with no TTL to read are the very ones that
+name themselves over NetBIOS. It ranks below the TTL, since Samba makes Linux
+answer NetBIOS as well.
 
 ## Two inferences worth knowing about
 

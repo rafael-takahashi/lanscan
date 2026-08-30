@@ -34,6 +34,19 @@ const (
 	ConnWiFi     Connection = "Wi-Fi"
 )
 
+// NameSource records which protocol answered the hostname query. It is a
+// signal in its own right, independent of the name it carried: only a Windows
+// networking stack answers NetBIOS, and reverse DNS resolving means the
+// router's DHCP table knew the name even though the host itself stayed quiet.
+type NameSource string
+
+const (
+	NameSourceNone       NameSource = ""
+	NameSourceMDNS       NameSource = "mDNS"
+	NameSourceNetBIOS    NameSource = "NetBIOS"
+	NameSourceReverseDNS NameSource = "reverse DNS"
+)
+
 // Port is a service found by the deep scan.
 type Port struct {
 	Number  int
@@ -47,6 +60,9 @@ type Device struct {
 	MAC      net.HardwareAddr
 	Vendor   string
 	Hostname string
+	// NameSource is the protocol that supplied Hostname, kept because which
+	// one answered says something the name itself does not.
+	NameSource NameSource
 
 	Status    Status
 	FirstSeen time.Time
@@ -225,23 +241,46 @@ func (d *Device) connectionFromLatency() Connection {
 	}
 }
 
-// OSFamily guesses the OS. A deep-scan result wins; otherwise we fall back to
-// the initial TTL, which distinguishes Windows from the Unix family but no
-// more than that.
+// OSFamily guesses the OS from the strongest signal available: a deep-scan
+// fingerprint, else the initial TTL, else which protocol knew the hostname.
 func (d *Device) OSFamily() string {
 	if d.OSGuess != "" {
 		return d.OSGuess
 	}
+	if family := osFromTTL(d.TTL); family != "" {
+		return family
+	}
+	return osFromNameSource(d.NameSource)
+}
+
+// osFromTTL reads the initial hop limit, which distinguishes Windows from the
+// Unix family but no more than that.
+func osFromTTL(ttl int) string {
 	switch {
-	case d.TTL == 0:
+	case ttl == 0:
 		return ""
-	case d.TTL > 128:
+	case ttl > 128:
 		return "network gear?"
-	case d.TTL > 64:
+	case ttl > 64:
 		return "Windows?"
 	default:
 		return "Linux/Unix?"
 	}
+}
+
+// osFromNameSource is the last resort, and it only ever fires for hosts that
+// gave us no TTL - which is largely Windows, since its firewall drops ICMP
+// echo by default while still answering NetBIOS. It is ranked below the TTL
+// because Samba makes Linux answer NetBIOS too, and the hop limit is direct
+// evidence of the IP stack where the name protocol is only a convention.
+//
+// mDNS is deliberately not the mirror of this: it spans Apple, Linux and
+// Android, which is not an OS family worth naming.
+func osFromNameSource(source NameSource) string {
+	if source == NameSourceNetBIOS {
+		return "Windows?"
+	}
+	return ""
 }
 
 // Type describes what the device probably is, combining every weak signal we

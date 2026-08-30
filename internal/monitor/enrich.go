@@ -23,7 +23,7 @@ type probeResult struct {
 	key      string
 	ping     *probe.PingResult
 	pingErr  error
-	hostname *string
+	hostname *probe.NameResult
 	deep     *probe.Result
 	deepDone bool
 }
@@ -131,10 +131,11 @@ func applyPing(target *device.Device, ping *probe.PingResult) {
 }
 
 func (m *Monitor) applyHostname(target *device.Device, result probeResult) {
-	if result.hostname == nil || *result.hostname == "" {
+	if result.hostname == nil || result.hostname.Name == "" {
 		return
 	}
-	target.Hostname = *result.hostname
+	target.Hostname = result.hostname.Name
+	target.NameSource = result.hostname.Source
 	delete(m.pendingName, result.key)
 }
 
