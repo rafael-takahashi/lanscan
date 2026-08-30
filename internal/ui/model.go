@@ -151,6 +151,29 @@ func (m *Model) appendEvent(e monitor.Event) {
 	m.notifyFor(e)
 }
 
+// toggleNotifications switches desktop alerts at runtime, so a burst of
+// arrivals can be silenced without leaving the dashboard or losing any of the
+// log. It confirms itself with a log line, because the only other evidence of
+// the change would be notifications that never arrive.
+//
+// The key does nothing when notify-send is missing: there is no state to
+// toggle, and the footer already says so.
+func (m *Model) toggleNotifications() {
+	if !m.notifier.Available {
+		return
+	}
+	on := m.notifier.SetEnabled(!m.notifier.Enabled)
+	m.appendEvent(monitor.Event{Kind: monitor.EventInfo, At: time.Now(),
+		Text: "desktop notifications " + onOff(on)})
+}
+
+func onOff(on bool) string {
+	if on {
+		return "on"
+	}
+	return "off"
+}
+
 // notifyFor mirrors join/leave events to the desktop, so alerts still land
 // when the dashboard isn't the focused window.
 func (m *Model) notifyFor(e monitor.Event) {
@@ -204,6 +227,8 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, tea.Quit
 	case key == "/":
 		m.activeFilter().editing = true
+	case key == "n":
+		m.toggleNotifications()
 	case key == "tab":
 		m.focus = 1 - m.focus
 	default:
