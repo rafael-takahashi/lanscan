@@ -41,8 +41,7 @@ func (m Model) View() string {
 
 func (m Model) dashboard() string {
 	paneHeight := m.height - 2 // one line each for header and footer
-	leftWidth := clamp(int(float64(m.width)*leftShare), minPaneWidth, m.width-minPaneWidth)
-	rightWidth := m.width - leftWidth
+	leftWidth, rightWidth := m.paneWidths()
 
 	// A pane's border costs 2 cells and its padding another 2.
 	devices := pane("Devices", m.focus == focusDevices, leftWidth-2, paneHeight-2,
@@ -399,5 +398,19 @@ func ago(t time.Time) string {
 	return fmt.Sprintf("%dh%02dm", int(d.Hours()), int(d.Minutes())%60)
 }
 
+// paneWidths splits the terminal between the two panes.
+func (m Model) paneWidths() (left, right int) {
+	left = clamp(int(float64(m.width)*leftShare), minPaneWidth, m.width-minPaneWidth)
+	return left, m.width - left
+}
+
 // logHeight is the number of event lines currently visible.
 func (m Model) logHeight() int { return max(1, m.height-2-3) }
+
+// logWidth is the text width inside the log pane, matching what dashboard
+// hands to logPane. Scrolling needs it because the width decides how entries
+// wrap, and wrapping decides how many lines each one occupies.
+func (m Model) logWidth() int {
+	_, right := m.paneWidths()
+	return max(1, right-4)
+}

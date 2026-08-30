@@ -196,13 +196,23 @@ func (m *Model) move(delta int) {
 	m.scrollLog(delta)
 }
 
-// maxLogOffset is the furthest the log can usefully scroll. Beyond it the pane
-// would show blank space under the newest entry, so offsets past it are not
-// positions at all - clamping to len(log)-1 instead let keypresses accumulate
-// somewhere invisible, and every one of them had to be undone before the view
-// moved again.
+// maxLogOffset is the furthest the log can usefully scroll: the first entry of
+// the last screenful. Beyond it the pane would show blank space under the
+// newest entry, so those offsets are not positions at all.
+//
+// It has to be measured in rendered lines rather than entries, because a long
+// event wraps onto several - a dozen wrapped errors overflow the pane just as
+// forty short joins do, and counting entries would call that unscrollable.
 func (m Model) maxLogOffset() int {
-	return max(0, len(m.log)-m.logHeight())
+	height, width := m.logHeight(), m.logWidth()
+	lines := 0
+	for i := len(m.log) - 1; i >= 0; i-- {
+		lines += len(entryFor(m.log[i]).render(width))
+		if lines >= height {
+			return i
+		}
+	}
+	return 0
 }
 
 // scrollLog moves the log viewport. The offset is resynchronised with the
