@@ -77,6 +77,24 @@ func TestPreviewLayout(t *testing.T) {
 	assertNoLineExceeds(t, view, 110)
 }
 
+// A filtered dashboard is worth eyeballing too: the titles change, the panes
+// narrow their contents, and the geometry must survive both.
+func TestPreviewFiltered(t *testing.T) {
+	m := press(previewModel(), "/", "w", "i", "n", "enter")
+	m = press(m, "tab", "/", "j", "o", "i", "n", "e", "d")
+	view := m.View()
+	fmt.Printf("\n%s\n", view)
+	assertNoLineExceeds(t, view, 110)
+}
+
+// A query longer than the pane is wide must be clipped by the title, not
+// widen the box past the terminal edge.
+func TestLongFilterQueryDoesNotWidenThePane(t *testing.T) {
+	m := previewModel()
+	m.deviceFilter = filter{query: strings.Repeat("long", 40), editing: true}
+	assertNoLineExceeds(t, m.View(), m.width)
+}
+
 // Rendering across a range of sizes is the real regression guard: the body
 // must never scroll horizontally, whatever the terminal is.
 func TestViewNeverExceedsTerminalWidth(t *testing.T) {
@@ -112,7 +130,7 @@ func TestViewRefusesTinyTerminals(t *testing.T) {
 // registry vendor name must appear there even though the column truncates it.
 func TestDetailPaneShowsUnabbreviatedVendor(t *testing.T) {
 	m := previewModel()
-	detail := m.detail(60, detailHeight)
+	detail := m.detail(m.visibleDevices(), 60, detailHeight)
 	if !strings.Contains(detail, "Giga-byte Technology Co.,Ltd.") {
 		t.Errorf("detail pane missing the full vendor name:\n%s", detail)
 	}

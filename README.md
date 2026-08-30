@@ -18,7 +18,7 @@ lanscan  192.168.18.0/24 on enp6s0                    5 online   7 known
 │ Ports  135/msrpc, 139/netbios-ssn, 445 ││                      │
 │ Seen   since 19:31:04 · 3s ago         ││                      │
 ╰────────────────────────────────────────╯╰──────────────────────╯
-tab pane · ↑/↓ move · q quit
+tab pane · / filter · ↑/↓ move · q quit
 ```
 
 ## Install
@@ -49,7 +49,15 @@ lanscan -headless            # no UI, one line per event on stdout
 | `tab` | switch focus between the device list and the event log |
 | `↑`/`↓`, `k`/`j` | move within the focused pane |
 | `pgup`/`pgdn`, `g`/`G` | jump |
-| `q`, `esc` | quit |
+| `/` | filter the focused pane; type to narrow, `enter` to keep it, `esc` to drop it |
+| `q`, `esc` | quit (`esc` clears the filter first) |
+
+The filter is a plain case-insensitive substring search over everything the
+pane knows, not only what fits on screen: a device matches on IP, MAC,
+hostname, vendor, type, OS, link and status, an event on its text, timestamp
+and the device behind it. Space-separated words are ANDed, so `apple offline`
+means both. Each pane keeps its own query, and its title shows how many of the
+rows survived it.
 
 Useful flags: `-interval` (sweep period, default 10s), `-miss-threshold`
 (sweeps a device must miss before it counts as offline, default 2),

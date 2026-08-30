@@ -40,6 +40,10 @@ var (
 
 // pane wraps content in a titled box of the given inner width and height.
 func pane(title string, focused bool, width, height int, content string) string {
+	// The title carries the pane's filter query, which the user can type to
+	// any length; lipgloss widens rather than clips, so an untrimmed title
+	// would push the box past the terminal edge.
+	title = truncate(title, max(0, width-2)) // minus the pane's own padding
 	s := styPane
 	if focused {
 		s = styPaneFocused
