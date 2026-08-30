@@ -15,6 +15,9 @@ type Iface struct {
 	Self    netip.Addr   // our own IPv4 on this interface
 	Prefix  netip.Prefix // the subnet to sweep
 	Gateway netip.Addr   // default gateway, if we could determine it
+	// Wireless records that we scan from a Wi-Fi radio, whose own jitter
+	// contaminates every latency measurement taken through it.
+	Wireless bool
 }
 
 // maxSweepablePrefix rejects prefixes wider than /16: sweeping them is not
@@ -67,7 +70,8 @@ func matchInterface(candidate net.Interface, wanted netip.Prefix) *Iface {
 		if !ok || !prefixMatches(prefix, self, wanted) {
 			continue
 		}
-		return &Iface{Interface: &candidate, Self: self, Prefix: prefix, Gateway: defaultGateway()}
+		return &Iface{Interface: &candidate, Self: self, Prefix: prefix,
+			Gateway: defaultGateway(), Wireless: isWireless(candidate.Name)}
 	}
 	return nil
 }
@@ -128,6 +132,18 @@ func broadcastAddr(prefix netip.Prefix) netip.Addr {
 	network := uint32(base[0])<<24 | uint32(base[1])<<16 | uint32(base[2])<<8 | uint32(base[3])
 	last := network | (uint32(1)<<(32-prefix.Bits()) - 1)
 	return netip.AddrFrom4([4]byte{byte(last >> 24), byte(last >> 16), byte(last >> 8), byte(last)})
+}
+
+// isWireless asks sysfs, which exposes a wireless directory only for
+// interfaces backed by a radio. Name prefixes (wlan, wlp) are conventions the
+// kernel does not guarantee, so they are not a substitute.
+func isWireless(name string) bool {
+	_, err := os.Stat(wirelessSysfsPath(name))
+	return err == nil
+}
+
+func wirelessSysfsPath(name string) string {
+	return "/sys/class/net/" + name + "/wireless"
 }
 
 // defaultGateway reads the kernel routing table for the IPv4 default route.

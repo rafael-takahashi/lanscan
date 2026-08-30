@@ -57,12 +57,13 @@ func (m *Monitor) deviceFor(sighting scan.Sighting) (*device.Device, bool) {
 		return found, true
 	}
 	created := &device.Device{
-		IP:        sighting.IP,
-		MAC:       sighting.MAC,
-		Vendor:    oui.Lookup(sighting.MAC),
-		FirstSeen: sighting.At,
-		LatencyMS: -1,
-		IsGateway: m.ifi.Gateway.IsValid() && sighting.IP == m.ifi.Gateway,
+		IP:            sighting.IP,
+		MAC:           sighting.MAC,
+		Vendor:        oui.Lookup(sighting.MAC),
+		FirstSeen:     sighting.At,
+		LatencyMS:     -1,
+		IsGateway:     m.ifi.Gateway.IsValid() && sighting.IP == m.ifi.Gateway,
+		LocalWireless: m.ifi.Wireless,
 	}
 	m.devices[key] = created
 	return created, false
@@ -94,7 +95,7 @@ func (m *Monitor) countMiss(tracked *device.Device, startedAt, now time.Time) {
 		return
 	}
 	tracked.Status = device.Offline
-	tracked.LatencyMS = -1
+	tracked.ForgetLatency()
 	m.emit(Event{Kind: EventLeave, At: now, Device: *tracked})
 }
 

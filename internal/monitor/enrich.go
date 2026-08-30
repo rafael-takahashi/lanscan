@@ -124,6 +124,7 @@ func applyPing(target *device.Device, ping *probe.PingResult) {
 		return
 	}
 	target.LatencyMS = ping.LatencyMS
+	target.RecordLatency(ping.LatencyMS)
 	if ping.TTL > 0 {
 		target.TTL = ping.TTL
 	}

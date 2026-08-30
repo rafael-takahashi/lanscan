@@ -98,10 +98,10 @@ No single signal is reliable, so several weak ones are combined:
 | Signal | What it gives | Caveat |
 | --- | --- | --- |
 | MAC OUI | vendor | absent for phones (see below) |
-| Locally-administered bit | "this MAC is randomized" | which is itself a strong phone signal |
+| Locally-administered bit | "this MAC is randomized" | a Wi-Fi privacy feature, so it also settles the link type |
 | mDNS / NetBIOS / reverse DNS | hostname | depends on the device's privacy settings |
 | ICMP TTL | OS family — 64 Unix-ish, 128 Windows | nothing finer than that |
-| Round-trip latency | wired vs Wi-Fi | <3ms wired, >8ms Wi-Fi; the gap reports as unknown rather than guessing |
+| Latency floor and spread | wired vs Wi-Fi | judged over several samples, never one; anything ambiguous reports as unknown |
 | `nmap -sV -O` open ports | device role | slow; see below |
 
 Modern phones randomize their MAC when joining Wi-Fi, so vendor lookup
