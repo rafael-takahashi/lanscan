@@ -1,268 +1,155 @@
 # How lanscan works
 
-A tour of the runtime: what discovers devices, what decides they are gone,
-and how the pieces stay decoupled. Package layout is in the source; this
-document covers the behaviour you cannot read off a file listing.
+## The core idea
 
-## The shape of it
+One goroutine owns every device record. Nothing else touches it.
 
-Three long-lived goroutines and a pool of short-lived probes. The monitor owns
-all device state and is the only thing allowed to mutate it; everything else
-talks to it over channels.
+Discovery, latency probes, name lookups and nmap runs all happen elsewhere and
+report back as messages; the owning goroutine (`monitor.Run`) applies them one
+at a time. That is what keeps a five-minute nmap scan from blocking the table,
+and why the UI never needs a lock.
 
 ```mermaid
 flowchart LR
-    subgraph kernel[" "]
-        NIC["raw ARP socket<br/>(CAP_NET_RAW)"]
-    end
-
-    subgraph scanpkg["scan.Scanner"]
-        LISTEN["Listen<br/>reads every ARP packet"]
-        SWEEP["Sweep<br/>broadcasts a request per host"]
-    end
-
-    subgraph monitorpkg["monitor.Monitor"]
-        DISPATCH["Run / dispatch<br/>single goroutine, owns all state"]
-        TABLE[("devices map")]
-    end
-
-    subgraph probepkg["probe workers (one goroutine per job)"]
-        PING["Ping<br/>ICMP echo"]
-        NAME["Hostname<br/>mDNS · NetBIOS · rDNS"]
-        DEEP["DeepScan<br/>nmap, once per device"]
-    end
-
-    FRONT["ui.Model (TUI)<br/>or headless printer"]
-    NOTIFY["notify"]
-
-    NIC --> LISTEN
-    SWEEP --> NIC
-    LISTEN -- "Sighting" --> DISPATCH
-    DISPATCH -- "sweep tick" --> SWEEP
-    DISPATCH <--> TABLE
-    DISPATCH -- "spawn" --> PING & NAME & DEEP
-    PING & NAME & DEEP -- "probeResult" --> DISPATCH
-    DISPATCH -- "Event" --> FRONT
-    DISPATCH -- "Devices() snapshot" --> FRONT
-    FRONT --> NOTIFY
+    W["the wire"] --> S["scan<br/>ARP in, ARP out"]
+    S -- "Sighting" --> M["monitor<br/>owns every device record"]
+    M -- "Event · snapshot" --> V["ui or headless"]
+    M -- "spawn" --> P["probe workers<br/>ping · hostname · nmap"]
+    P -- "probeResult" --> M
 ```
 
-The two interfaces in `monitor/deps.go` (`Scanner`, `Prober`) exist so the
-state machine can be driven by fakes: the real implementations both need a raw
-socket, which would otherwise make the monitor untestable without root.
+Everything below is a consequence of that shape, plus one fact about networks:
+**a device announces its arrival, but nothing announces its departure.**
 
-## Discovery is two mechanisms, not one
+## Joins are heard; leaves are inferred
 
-This asymmetry explains most of the observable behaviour.
+A device joining a network immediately ARPs for its gateway. `scan.Listen` is
+already reading every ARP packet on the interface, so the row appears within a
+second — no polling involved.
 
-| | Mechanism | Latency to detect |
-|---|---|---|
-| **Join** | passive ARP + sweep reply | ~instant (a joining device ARPs for its gateway immediately) |
-| **Leave** | absence across N sweeps | 12–22 s with defaults |
+A device leaving sends nothing. Silence is not a packet, so absence can only be
+inferred by asking repeatedly and noticing no answer. That is what the sweep is
+for: every `SweepInterval`, broadcast an ARP request to every address in the
+subnet and see who replies.
 
-A join announces itself: a device coming onto the network emits unsolicited
-ARP requests, and `Listen` is already watching every packet on the interface,
-so the row appears before the next sweep tick. A departure emits nothing.
-Silence is not a packet, so absence can only be *inferred* by polling — and
-inferring it too eagerly is wrong, because Wi-Fi power saving makes present
-devices skip individual sweeps.
+| | How | Delay |
+| --- | --- | --- |
+| **Join** | passive ARP, backed up by the sweep | ~1 s |
+| **Leave** | absent from N consecutive sweeps | 12–22 s |
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant D as Device
-    participant S as scan.Scanner
-    participant M as monitor.dispatch
-    participant P as probe workers
-    participant U as Front end
+Reacting to a single missed sweep would be faster and wrong: Wi-Fi power saving
+makes present devices skip sweeps routinely. So a device must miss
+`MissThreshold` (2) of them, and `reconcile` only counts a miss when the device
+was last seen *before* that sweep started:
 
-    Note over D,S: join — event-driven
-    D->>S: gratuitous ARP / request for gateway
-    S->>M: Sighting{Passive: true}
-    M->>M: observe → new device, Status = Online
-    M->>U: EventJoin
-    M->>P: enrichArrival (ping + hostname + deep scan)
-    P-->>M: probeResult
-    M->>M: applyProbe → latency, TTL, name, OS, ports
+| Time | What happens |
+| --- | --- |
+| 0 s | device answers sweep *k* |
+| 2 s | reconcile — last seen after the sweep began, so Misses = 0 |
+| 12 s | reconcile — missed sweep *k+1*, Misses = 1 |
+| 22 s | reconcile — missed sweep *k+2*, Misses = 2 → offline, `EventLeave` |
 
-    Note over M,S: sweep — polling, every SweepInterval
-    M->>S: Sweep(spacing)
-    S->>D: ARP request per host address
-    D-->>S: ARP reply
-    S->>M: Sighting{Passive: false}
-    S-->>M: sweepDone(startedAt) after ReplyGrace
-    M->>M: reconcile(startedAt)
-```
+Detection lands two sweeps plus `ReplyGrace` after the last reply, so 12–22 s
+depending on where in the cycle the device dropped. `ReplyGrace` (2 s) is the
+pause before a sweep is declared finished, so replies still in flight count
+against the sweep that asked for them.
 
-`reportSweepDone` deliberately waits `ReplyGrace` (2 s) after the last request
-is written before reporting the sweep finished, so replies still in flight are
-counted against that sweep rather than against the next one.
-
-## Device lifecycle
+## A device's life
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Online: first sighting — EventJoin, enrichArrival
-    Online --> Online: sighting resets Misses to 0
-    Online --> Offline: Misses reaches MissThreshold — EventLeave
-    Offline --> Online: sighting returns — EventJoin, FirstSeen reset
-    Offline --> [*]: silent for ForgetOffline — row dropped
+    [*] --> Online: first sighting
+    Online --> Offline: missed MissThreshold sweeps
+    Offline --> Online: sighting returns
+    Offline --> [*]: silent for ForgetOffline
 ```
 
-Devices are keyed by IP **and** MAC (`device.Key`), so a phone returning on a
-new DHCP lease is a new row rather than a silently mutated one. `ForgetOffline`
-(30 min) then stops MAC-randomising phones from accumulating forever.
+Devices are keyed by IP **and** MAC, so a phone returning on a new DHCP lease
+is a new row rather than a silently mutated one. `ForgetOffline` (30 min) then
+stops MAC-randomising phones accumulating forever. `addSelf` seeds the table
+with this machine, which never answers its own ARP requests.
 
-`addSelf` seeds the table with this machine, which never answers its own ARP
-requests and would otherwise be permanently invisible.
+## Filling in the details
 
-## Why a disconnect takes ~20 seconds
+A sighting carries only an IP and a MAC. Everything else is filled in by worker
+goroutines that report back over `m.probes`, so nothing slow blocks the state
+machine. Each has its own policy about when it is worth repeating:
 
-With defaults — `SweepInterval` 10 s, `ReplyGrace` 2 s, `MissThreshold` 2 —
-`countMiss` only counts a miss when `LastSeen` predates the sweep's start, so a
-device must sit out two whole sweeps:
+| Job | When it runs | Why |
+| --- | --- | --- |
+| Vendor lookup | on sighting, in-process | local OUI database, no round trip |
+| `Ping` | once per sweep per device | latency and TTL; arrivals skip the throttle so a new row isn't blank |
+| `Hostname` | until it succeeds, retried every 5 min | devices often start answering mDNS only later |
+| `DeepScan` | once per device, ever | `nmap -sV -O` costs minutes |
 
-```mermaid
-sequenceDiagram
-    participant D as Device
-    participant S as Sweep
-    participant M as reconcile
-
-    Note over D: t=0s · answers sweep k
-    D-->>S: ARP reply
-    S->>M: sweepDone(k)
-    Note over M: t=2s · LastSeen after start → Misses = 0
-    Note over D: t≈2s · leaves the network
-    S->>M: sweepDone(k+1), no reply
-    Note over M: t=12s · Misses = 1 — below threshold
-    S->>M: sweepDone(k+2), no reply
-    Note over M: t=22s · Misses = 2 → Offline, EventLeave
-```
-
-Detection lands **2 sweeps + ReplyGrace after the last reply**, so 12–22 s
-depending on where in the cycle the device dropped. Lowering `MissThreshold` to
-1 halves it and reintroduces false disconnects from power-saving Wi-Fi clients;
-lowering `SweepInterval` costs ARP traffic on every device in the subnet.
-
-## Enrichment
-
-A sighting only carries an IP and a MAC. Everything else in the table is filled
-in afterwards by workers that report back over `m.probes`, so nothing slow ever
-blocks the state machine.
-
-```mermaid
-flowchart TD
-    OBS["observe(sighting)"] --> MODE{"new or rejoining?"}
-    MODE -- yes --> ARRIVAL["enrichArrival"]
-    MODE -- no --> ROUTINE["enrichRoutine"]
-
-    ARRIVAL --> PING & NAME & DEEP
-    ROUTINE --> PING & NAME
-
-    PING["schedulePing<br/>throttled to one per SweepInterval;<br/>arrival bypasses the throttle"]
-    NAME["scheduleHostname<br/>skipped once named;<br/>retried after HostnameRetry (5 min)"]
-    DEEP["scheduleDeepScan<br/>once per device, ever;<br/>needs nmap"]
-
-    PING & NAME & DEEP --> RESULT["probeResult → m.probes"]
-    RESULT --> APPLY["applyProbe (back on the state goroutine)"]
-```
-
-Vendor comes from the OUI database at sighting time — no network round trip.
 `Hostname` races mDNS, NetBIOS and reverse DNS in parallel and takes the first
-answer, since each can time out independently and *which* source answers is
-itself a hint about the OS.
+answer — each can time out independently, and *which* source replies is itself
+a hint about the OS.
 
-## The latency probe's two sockets
+## Two inferences worth knowing about
+
+Both live in `internal/device`, and both prefer saying nothing to guessing.
+
+**Link type.** Wi-Fi's signature is variance, not slowness: a station that just
+transmitted answers in 1–3 ms, as fast as a wired host, and the same station
+answers in 15 ms once it has to wait for a beacon to wake. So a single round
+trip proves nothing, and `Connection()` reasons over a ring of recent samples —
+free, since every sweep pings anyway. The rules, in order:
+
+1. It's us → unknown.
+2. Randomized MAC → **Wi-Fi**. MAC randomization is an 802.11 privacy feature;
+   wired NICs don't do it, so the address settles the question.
+3. We are on Wi-Fi ourselves → unknown. Our own radio's jitter is in every
+   measurement, leaving nothing in the numbers to compare.
+4. Floor ≥ 3 ms or spread ≥ 2 ms → **Wi-Fi**.
+5. Floor ≤ 1 ms and spread ≤ 1 ms, over at least 3 samples → **Ethernet**.
+   Real wired hosts sit at 0.1–0.6 ms with almost no variation.
+6. Anything else → unknown.
+
+**OS family.** On a flat LAN there is no router to decrement TTL, so the TTL
+that arrives is the sender's *initial* TTL: 64 means Unix-ish, 128 means
+Windows. That is all it can tell us, and only the raw ICMP socket can see it.
+
+## The ICMP socket, and why there are two
 
 `Ping` prefers a raw `ip4:icmp` socket because only that exposes the reply's
-TTL, which on a flat LAN is the sender's *initial* TTL and so hints at the OS
-family (64 → Linux/Android, 128 → Windows). The unprivileged datagram socket
-still measures latency but reports TTL 0.
+TTL. It falls back to the unprivileged datagram socket, which still measures
+latency but reports TTL 0.
 
-The catch: `icmp.PacketConn.WriteTo` forwards the destination address to the
-underlying connection untouched, so each socket accepts exactly one address
-type. Getting this wrong fails *every* write with `EINVAL` and leaves the
-LINK/LAT column silently empty.
+The two are not interchangeable in the code. `icmp.PacketConn.WriteTo` passes
+the destination address straight to the underlying connection, so each socket
+accepts exactly one address type, and each hides some information:
 
-```mermaid
-flowchart TD
-    START["Ping"] --> RAW{"dialRawICMP<br/>succeeds?"}
-    RAW -- "yes (CAP_NET_RAW)" --> RSOCK["raw ip4:icmp<br/>destination: *net.IPAddr<br/>TTL visible"]
-    RAW -- no --> DSOCK["datagram udp4<br/>destination: *net.UDPAddr<br/>TTL 0"]
+| | Address type | TTL | Echo ID |
+| --- | --- | --- | --- |
+| raw `ip4:icmp` | `*net.IPAddr` | visible | ours, so it can be matched |
+| datagram `udp4` | `*net.UDPAddr` | always 0 | rewritten by the kernel |
 
-    RSOCK --> SEND{"write accepted?"}
-    SEND -- no --> FALLBACK["sendFailure → re-dial on the datagram socket"]
-    FALLBACK --> DSOCK
-    SEND -- yes --> AWAIT["awaitEchoReply"]
-    DSOCK --> AWAIT
+Getting the address type wrong fails every write with `EINVAL`, which surfaces
+as a permanently empty LINK/LAT column rather than as an obvious error — so a
+raw socket that opens but cannot send re-dials as a datagram socket. A raw
+socket also sees *every* ICMP packet on the host, which is why replies are
+filtered by peer and by echo identity before being believed.
 
-    AWAIT --> MATCH{"from the right peer,<br/>and our own echo?"}
-    MATCH -- no --> AWAIT
-    MATCH -- yes --> DONE["PingResult{LatencyMS, TTL}"]
-```
-
-Two details worth knowing before touching this code:
-
-- A raw socket sees **every** ICMP packet on the host, not just replies to us,
-  so `awaitEchoReply` filters by peer and by echo identity. The unprivileged
-  socket rewrites the echo ID to the kernel's port number, so only the sequence
-  number is dependable there — hence `icmpSocket.raw` travelling with the
-  connection.
-- A failure is reported to the log **once** (`reportPingFailure`), not once per
-  device per sweep. An empty LINK/LAT column is otherwise indistinguishable
-  from a device that simply hasn't been measured yet.
-
-## Inferring the link type
-
-Wi-Fi's signature is **variance, not slowness**. A station that has just
-transmitted answers in 1–3 ms, as fast as a wired host; the same station
-answers in 15 ms once it has to wait for the next beacon to wake. So a single
-round trip cannot tell the links apart, and reading one as if it could labels
-phones "Ethernet" whenever the ping happens to catch them awake.
-
-`Connection()` therefore reasons over a small ring of recent samples — free,
-since every sweep pings anyway — and lets two structural signals outrank the
-measurement entirely.
-
-```mermaid
-flowchart TD
-    START["Connection()"] --> SELF{"IsSelf?"}
-    SELF -- yes --> UNK["— (unknown)"]
-    SELF -- no --> RAND{"randomized MAC?"}
-    RAND -- yes --> WIFI["Wi-Fi"]
-    RAND -- no --> OBS{"we observe from<br/>a wireless interface?"}
-    OBS -- yes --> UNK
-    OBS -- no --> PROFILE["latency profile:<br/>floor = min, spread = max − min"]
-
-    PROFILE --> SLOW{"floor ≥ 3 ms<br/>or spread ≥ 2 ms?"}
-    SLOW -- yes --> WIFI
-    SLOW -- no --> TIGHT{"≥ 3 samples,<br/>floor ≤ 1 ms, spread ≤ 1 ms?"}
-    TIGHT -- yes --> ETH["Ethernet"]
-    TIGHT -- no --> UNK
-```
-
-The two shortcuts are worth stating plainly:
-
-- **A randomized MAC is a Wi-Fi client by construction.** MAC randomization is
-  an 802.11 privacy feature; wired NICs don't do it. Asserting "Ethernet" for
-  an address we simultaneously label "randomized" is self-contradictory.
-- **A wireless observer cannot classify anything.** Our own radio's jitter is
-  in every measurement we take, so on a laptop the numbers carry no signal and
-  the column stays empty rather than lying.
-
-The floor (the best the path ever managed) approximates the link's true cost;
-the spread is what exposes power-save cycling. Real wired hosts on a LAN sit at
-0.1–0.6 ms with almost no variation, which is why a wired claim needs both a
-sub-millisecond floor *and* three samples to back it.
+Failures are logged once, not once per device per sweep: an empty latency
+column is otherwise indistinguishable from a device not yet measured.
 
 ## Front ends
 
 Both consume the same `Events()` channel; the TUI additionally polls
-`Devices(ctx)` for a sorted snapshot, which is served from the state goroutine
-so the UI never touches the device map directly.
+`Devices(ctx)` for a sorted snapshot, served from the state goroutine so the UI
+never touches the device map.
 
-- **TUI** (`internal/ui`) — Bubbletea, alt screen, device table + event log.
+- **TUI** (`internal/ui`) — Bubbletea: device table, event log, detail pane.
 - **Headless** (`--headless`) — one line per event on stdout, for systemd.
 
 `emit` drops events rather than blocking when nobody is draining the log, so a
 stalled front end can never wedge the state machine.
+
+## Testing it
+
+`monitor` depends on the `Scanner` and `Prober` interfaces rather than on
+`scan` and `probe` directly. Both real implementations need a raw socket and
+therefore privileges; the fakes in `internal/mocks` need neither, so the state
+machine — debounce, event emission, probe scheduling — is fully testable
+without touching a network.
