@@ -29,11 +29,18 @@ type probeResult struct {
 }
 
 func (m *Monitor) enrich(ctx context.Context, target *device.Device, mode enrichMode) {
-	m.schedulePing(ctx, target, mode)
-	m.scheduleHostname(ctx, target)
 	if mode == enrichArrival {
 		m.scheduleDeepScan(ctx, target)
+	} else if !m.watching(target.Key()) {
+		// Recurring enrichment is the whole recurring cost of the probes, so it
+		// is what the watch list rations. Arrival probes still run for every
+		// device: the columns they fill - name, type, OS, ports - are what a
+		// watch list is chosen from, and gating them would leave the user
+		// picking blind.
+		return
 	}
+	m.schedulePing(ctx, target, mode)
+	m.scheduleHostname(ctx, target)
 }
 
 func (m *Monitor) schedulePing(ctx context.Context, target *device.Device, mode enrichMode) {

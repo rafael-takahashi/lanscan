@@ -114,6 +114,39 @@ machine. Each has its own policy about when it is worth repeating:
 | `Hostname` | until it succeeds, retried every 5 min | devices often start answering mDNS only later |
 | `DeepScan` | once per device, ever | `nmap -sV -O` costs minutes |
 
+## The sweep is cheap; the probes are not
+
+These two are easy to conflate, and the difference is what the watch list acts
+on. A sweep asks its whole target list with one broadcast frame each — about 60
+bytes, from a single goroutine — and gets back one bit per device: answered or
+not. That bit is the entire basis of STATUS and of the join and leave events.
+
+The probes above are per-device work with per-device cost: a goroutine and an
+ICMP round trip every interval, three concurrent name lookups retried until one
+answers, and an `nmap` run measured in minutes.
+
+So the watch list (`space` in the TUI, `Monitor.SetWatched`) rations the probes
+and leaves the sweep alone. Narrowing the sweep would save almost nothing and
+cost correctness: the passive listener keeps hearing unwatched devices whatever
+the list says, so a device dropped from the sweep would sit at a stale status
+rather than disappear.
+
+It rations only the *recurring* probes. `enrich` already separates arrival from
+routine, and the gate goes on the routine half:
+
+| | Unwatched | Watched |
+| --- | --- | --- |
+| ARP sweep | every tick | every tick |
+| Arrival probes (ping, hostname, nmap) | once | once |
+| Recurring ping | never | every interval |
+| Hostname retries | never | every 5 min |
+
+Gating arrival too would be self-defeating: NAME, TYPE, OS and the port list are
+what a watch list is chosen from, so a device has to be described before it can
+be judged not worth describing. The price is that an unwatched device's `LAT` is
+its arrival reading forever and its `LINK` stays unknown — `Connection()` needs
+at least three samples before it will call anything Ethernet.
+
 `Hostname` asks mDNS, NetBIOS and reverse DNS concurrently — each can time out
 independently, so in parallel the cost is the slowest rather than the sum — and
 then waits for all three and keeps the most specific answer. Ranking by arrival

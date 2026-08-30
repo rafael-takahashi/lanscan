@@ -45,7 +45,7 @@ func TestFilterDevicesMatchesEveryVisibleField(t *testing.T) {
 		"192.168":    {"_gateway", "DESKTOP-1UCSPP4", "192.168.18.42"},
 	}
 	for query, want := range cases {
-		got := hostnames(filterDevices(devices, query))
+		got := hostnames(filterDevices(devices, query, watchlist{}))
 		if strings.Join(got, ",") != strings.Join(want, ",") {
 			t.Errorf("filterDevices(%q) = %v, want %v", query, got, want)
 		}
@@ -55,10 +55,10 @@ func TestFilterDevicesMatchesEveryVisibleField(t *testing.T) {
 // Terms are ANDed: a second word must narrow the result, not widen it.
 func TestFilterDevicesRequiresEveryTerm(t *testing.T) {
 	devices := filterDeviceFixtures()
-	if got := filterDevices(devices, "192.168 gateway"); len(got) != 1 {
+	if got := filterDevices(devices, "192.168 gateway", watchlist{}); len(got) != 1 {
 		t.Errorf("two terms matched %d devices, want 1", len(got))
 	}
-	if got := filterDevices(devices, "gateway desktop"); len(got) != 0 {
+	if got := filterDevices(devices, "gateway desktop", watchlist{}); len(got) != 0 {
 		t.Errorf("contradictory terms matched %d devices, want 0", len(got))
 	}
 }
@@ -66,11 +66,11 @@ func TestFilterDevicesRequiresEveryTerm(t *testing.T) {
 // An empty query is not a filter, and must not cost a copy on every frame.
 func TestFilterDevicesEmptyQueryReturnsTheInput(t *testing.T) {
 	devices := filterDeviceFixtures()
-	got := filterDevices(devices, "   ")
+	got := filterDevices(devices, "   ", watchlist{})
 	if len(got) != len(devices) {
 		t.Fatalf("blank query kept %d of %d devices", len(got), len(devices))
 	}
-	if got := filterDevices(devices, ""); &got[0] != &devices[0] {
+	if got := filterDevices(devices, "", watchlist{}); &got[0] != &devices[0] {
 		t.Error("empty query copied the slice")
 	}
 }
@@ -92,7 +92,7 @@ func TestFilterEventsMatchesTextAndDevice(t *testing.T) {
 		"loopback": 0,
 	}
 	for query, want := range cases {
-		if got := len(filterEvents(events, query)); got != want {
+		if got := len(filterEvents(events, query, watchlist{})); got != want {
 			t.Errorf("filterEvents(%q) matched %d, want %d", query, got, want)
 		}
 	}
@@ -100,7 +100,7 @@ func TestFilterEventsMatchesTextAndDevice(t *testing.T) {
 
 func TestFilterEditBuildsAndAbandonsQueries(t *testing.T) {
 	f := filter{editing: true}
-	for _, key := range []string{"a", "p", "space", "x", "backspace"} {
+	for _, key := range []string{"a", "p", " ", "x", "backspace"} {
 		f = f.edit(key)
 	}
 	if f.query != "ap " {

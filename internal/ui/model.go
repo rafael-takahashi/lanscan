@@ -48,6 +48,8 @@ type Model struct {
 	deviceFilter filter
 	logFilter    filter
 
+	watched watchlist
+
 	width, height int
 	ready         bool
 	quitting      bool
@@ -126,11 +128,11 @@ func (m *Model) setDevices(devices []device.Device) {
 // rows, detail box, cursor, scrolling - so that a filtered pane navigates
 // within its matches instead of around invisible entries.
 func (m Model) visibleDevices() []device.Device {
-	return filterDevices(m.devices, m.deviceFilter.query)
+	return filterDevices(m.devices, m.deviceFilter.query, m.watched)
 }
 
 func (m Model) visibleLog() []monitor.Event {
-	return filterEvents(m.log, m.logFilter.query)
+	return filterEvents(m.log, m.logFilter.query, m.watched)
 }
 
 // activeFilter is the filter belonging to the focused pane; "/" and the keys
@@ -167,6 +169,28 @@ func (m *Model) toggleNotifications() {
 		Text: "desktop notifications " + onOff(on)})
 }
 
+// toggleWatch adds or removes the selected device. The list is held here rather
+// than in the monitor so the marker appears on the keystroke instead of on the
+// next snapshot a second later; the monitor is told separately, and keeps its
+// copy only to gate probes.
+func (m *Model) toggleWatch() tea.Cmd {
+	devices := m.visibleDevices()
+	if m.focus != focusDevices || m.cursor >= len(devices) {
+		return nil
+	}
+	m.watched.toggle(devices[m.cursor])
+	return pushWatched(m.ctx, m.mon, m.watched.snapshot())
+}
+
+// pushWatched hands the list to the monitor as a command rather than calling
+// straight through, so a busy state machine can never block the key loop.
+func pushWatched(ctx context.Context, mon *monitor.Monitor, keys map[string]bool) tea.Cmd {
+	return func() tea.Msg {
+		mon.SetWatched(ctx, keys)
+		return nil
+	}
+}
+
 func onOff(on bool) string {
 	if on {
 		return "on"
@@ -176,7 +200,14 @@ func onOff(on bool) string {
 
 // notifyFor mirrors join/leave events to the desktop, so alerts still land
 // when the dashboard isn't the focused window.
+//
+// A narrowed watch list scopes the interruption only. The event is still in the
+// log either way: the log is the record, and it is where the user would notice
+// a device they ought to have been watching.
 func (m *Model) notifyFor(e monitor.Event) {
+	if !m.watched.has(e.Device) {
+		return
+	}
 	switch e.Kind {
 	case monitor.EventJoin:
 		m.notifier.Send("Device connected", describe(e.Device))
@@ -229,6 +260,11 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.activeFilter().editing = true
 	case key == "n":
 		m.toggleNotifications()
+	case key == " ":
+		// Sequenced deliberately: toggleWatch mutates m, and the order in which
+		// a return statement's operands are evaluated is not specified.
+		cmd := m.toggleWatch()
+		return m, cmd
 	case key == "tab":
 		m.focus = 1 - m.focus
 	default:

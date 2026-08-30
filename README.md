@@ -18,7 +18,7 @@ lanscan  192.168.18.0/24 on enp6s0                    5 online   7 known
 │ Ports  135/msrpc, 139/netbios-ssn, 445 ││                      │
 │ Seen   since 19:31:04 · 3s ago         ││                      │
 ╰────────────────────────────────────────╯╰──────────────────────╯
-tab pane · / filter · n notify · ↑/↓ move · q quit
+tab pane · / filter · space watch · n notify · q quit
 ```
 
 ## Install
@@ -49,6 +49,7 @@ lanscan -headless            # no UI, one line per event on stdout
 | `tab` | switch focus between the device list and the event log |
 | `↑`/`↓`, `k`/`j` | move within the focused pane |
 | `pgup`/`pgdn`, `g`/`G` | jump |
+| `space` | watch or unwatch the selected device |
 | `n` | mute or unmute desktop notifications |
 | `/` | filter the focused pane; type to narrow, `enter` to keep it, `esc` to drop it |
 | `q`, `esc` | quit (`esc` clears the filter first) |
@@ -59,6 +60,23 @@ hostname, vendor, type, OS, link and status, an event on its text, timestamp
 and the device behind it. Space-separated words are ANDed, so `apple offline`
 means both. Each pane keeps its own query, and its title shows how many of the
 rows survived it.
+
+`space` singles a device out for attention, marking it `◆`. Watching scopes two
+things: which devices keep being **probed** after they arrive, and which ones
+raise a **desktop notification**. It deliberately scopes neither the ARP sweep
+nor the event log — every device is still swept, so the online/offline column
+stays honest, and every join and leave is still recorded, because the log is
+where you would notice a device you ought to have been watching.
+
+Watching nothing watches everything, so the feature costs nothing until you use
+it, and unwatching your last device restores the unnarrowed dashboard. The list
+lives for the session only. `/watched` filters the table down to it.
+
+The one cost: an unwatched device is still probed **once**, when it arrives, so
+its NAME, TYPE, OS and ports are filled in — you need those to decide what is
+worth watching. What it loses is the repeat: its `LAT` freezes at that first
+reading and `LINK` stays `—`, because telling Wi-Fi from Ethernet needs several
+latency samples over time (see [docs/classification.md](docs/classification.md)).
 
 `n` toggles notifications for the session without restarting: the event log
 keeps every join and leave either way, they just stop interrupting. The footer

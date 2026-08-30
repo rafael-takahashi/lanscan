@@ -60,7 +60,7 @@ func sampleDevices() []device.Device {
 // wrapped row.
 func TestLayoutColumnsNeverOverflows(t *testing.T) {
 	for _, w := range []int{30, 40, 60, 64, 70, 80, 120, 200} {
-		cols := layoutColumns(w, sampleDevices())
+		cols := layoutColumns(w, sampleDevices(), watchlist{})
 		if got := totalWidth(cols); got > w+1 {
 			t.Errorf("width %d: columns total %d, overflows", w, got)
 		}
@@ -71,9 +71,9 @@ func TestLayoutColumnsNeverOverflows(t *testing.T) {
 // rather than being the first thing dropped.
 func TestLayoutColumnsKeepsLatencyAtRealisticWidths(t *testing.T) {
 	for _, w := range []int{64, 70, 80, 120} {
-		cols := layoutColumns(w, sampleDevices())
-		if len(cols) != 7 {
-			t.Errorf("width %d: got %d columns, want all 7 including LAT", w, len(cols))
+		cols := layoutColumns(w, sampleDevices(), watchlist{})
+		if len(cols) != 8 {
+			t.Errorf("width %d: got %d columns, want all 8 including LAT", w, len(cols))
 		}
 	}
 }
@@ -81,7 +81,7 @@ func TestLayoutColumnsKeepsLatencyAtRealisticWidths(t *testing.T) {
 // A column must never be stretched far past its content; trailing whitespace
 // reads better than a vendor column half the table wide.
 func TestLayoutColumnsRespectMaximums(t *testing.T) {
-	cols := layoutColumns(400, sampleDevices())
+	cols := layoutColumns(400, sampleDevices(), watchlist{})
 	for _, c := range cols {
 		if c.width > c.max {
 			t.Errorf("column %q grew to %d, past its max of %d", c.title, c.width, c.max)
@@ -95,8 +95,8 @@ func TestLayoutColumnsSizesNameToContent(t *testing.T) {
 	short := []device.Device{{IP: netip.MustParseAddr("192.168.18.1"), Hostname: "nas", LatencyMS: -1}}
 	long := []device.Device{{IP: netip.MustParseAddr("192.168.18.1"), Hostname: "a-very-long-hostname-here", LatencyMS: -1}}
 
-	shortName := layoutColumns(64, short)[2]
-	longName := layoutColumns(64, long)[2]
+	shortName := layoutColumns(64, short, watchlist{})[3]
+	longName := layoutColumns(64, long, watchlist{})[3]
 	if shortName.width >= longName.width {
 		t.Errorf("NAME did not size to content: short=%d long=%d", shortName.width, longName.width)
 	}
@@ -104,19 +104,19 @@ func TestLayoutColumnsSizesNameToContent(t *testing.T) {
 
 // Squeezing a flexible column is always preferable to losing one outright.
 func TestLayoutColumnsShrinksBeforeDropping(t *testing.T) {
-	cols := layoutColumns(66, sampleDevices())
-	if len(cols) != 7 {
-		t.Fatalf("got %d columns at width 66, want 7", len(cols))
+	cols := layoutColumns(66, sampleDevices(), watchlist{})
+	if len(cols) != 8 {
+		t.Fatalf("got %d columns at width 66, want 8", len(cols))
 	}
-	name := cols[2]
+	name := cols[3]
 	if name.width < name.min {
 		t.Errorf("NAME shrank to %d, below its min of %d", name.width, name.min)
 	}
 }
 
 func TestLayoutColumnsDropsColumnsWhenNarrow(t *testing.T) {
-	cols := layoutColumns(24, sampleDevices())
-	if len(cols) >= 7 {
+	cols := layoutColumns(24, sampleDevices(), watchlist{})
+	if len(cols) >= 8 {
 		t.Errorf("narrow pane kept %d columns; expected some to be dropped", len(cols))
 	}
 	if len(cols) < 3 {
@@ -125,9 +125,9 @@ func TestLayoutColumnsDropsColumnsWhenNarrow(t *testing.T) {
 }
 
 func TestLayoutColumnsHandlesEmptyTable(t *testing.T) {
-	cols := layoutColumns(64, nil)
-	if len(cols) != 7 {
-		t.Errorf("got %d columns for an empty table, want 7", len(cols))
+	cols := layoutColumns(64, nil, watchlist{})
+	if len(cols) != 8 {
+		t.Errorf("got %d columns for an empty table, want 8", len(cols))
 	}
 	for _, c := range cols {
 		if c.width < c.min {
@@ -218,13 +218,13 @@ func TestJoinPorts(t *testing.T) {
 // The status column is the fastest read in the table, so online and offline
 // must never render the same glyph.
 func TestDeviceCellsDistinguishStatus(t *testing.T) {
-	online := deviceCells(device.Device{IP: netip.MustParseAddr("192.168.18.5"), Status: device.Online, LatencyMS: -1})
-	offline := deviceCells(device.Device{IP: netip.MustParseAddr("192.168.18.5"), Status: device.Offline, LatencyMS: -1})
+	online := deviceCells(device.Device{IP: netip.MustParseAddr("192.168.18.5"), Status: device.Online, LatencyMS: -1}, watchlist{})
+	offline := deviceCells(device.Device{IP: netip.MustParseAddr("192.168.18.5"), Status: device.Offline, LatencyMS: -1}, watchlist{})
 	if online[0] == offline[0] {
 		t.Errorf("online and offline render identically as %q", online[0])
 	}
-	if online[6] != "—" {
-		t.Errorf("unmeasured latency = %q, want an em dash", online[6])
+	if online[7] != "—" {
+		t.Errorf("unmeasured latency = %q, want an em dash", online[7])
 	}
 }
 

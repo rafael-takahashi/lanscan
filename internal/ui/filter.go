@@ -51,7 +51,7 @@ func (f filter) edit(key string) filter {
 		f.query = trimLastRune(f.query)
 	case "ctrl+u":
 		f.query = ""
-	case "space":
+	case " ":
 		f.query += " "
 	default:
 		// Anything wider than a rune is a named key (arrows, function keys)
@@ -88,7 +88,11 @@ func matchesQuery(text, query string) bool {
 // deviceHaystack is everything a device can be searched by, including the
 // derived labels the table and detail box show: a query should match what is
 // on screen, not only the raw fields behind it.
-func deviceHaystack(d device.Device) string {
+//
+// The watch list is part of that: making "watched" a search term gives a
+// watched-only view through the filter that already exists, rather than needing
+// a second key and a second kind of narrowing.
+func deviceHaystack(d device.Device, watched watchlist) string {
 	fields := []string{
 		d.IP.String(), d.Hostname, d.Vendor, d.VendorLabel(), d.Type(),
 		d.OSFamily(), string(d.Connection()), string(d.NameSource), d.Status.String(),
@@ -105,6 +109,9 @@ func deviceHaystack(d device.Device) string {
 	if d.IsSelf {
 		fields = append(fields, "self")
 	}
+	if watched.selected(d) {
+		fields = append(fields, "watched")
+	}
 	for _, port := range d.OpenPorts {
 		fields = append(fields, fmt.Sprint(port.Number), port.Name, port.Product)
 	}
@@ -114,37 +121,37 @@ func deviceHaystack(d device.Device) string {
 // eventHaystack searches the rendered line plus the device behind it, so an
 // event can be found by facts the line never printed - the vendor of the host
 // that joined, say.
-func eventHaystack(event monitor.Event) string {
+func eventHaystack(event monitor.Event, watched watchlist) string {
 	entry := entryFor(event)
 	text := entry.stamp + " " + entry.body
 	if event.Device.IP.IsValid() {
-		text += " " + deviceHaystack(event.Device)
+		text += " " + deviceHaystack(event.Device, watched)
 	}
 	return text
 }
 
 // filterDevices and filterEvents return the input untouched for an empty
 // query, so the unfiltered panes copy nothing on every frame.
-func filterDevices(devices []device.Device, query string) []device.Device {
+func filterDevices(devices []device.Device, query string, watched watchlist) []device.Device {
 	if query == "" {
 		return devices
 	}
 	matches := make([]device.Device, 0, len(devices))
 	for _, d := range devices {
-		if matchesQuery(deviceHaystack(d), query) {
+		if matchesQuery(deviceHaystack(d, watched), query) {
 			matches = append(matches, d)
 		}
 	}
 	return matches
 }
 
-func filterEvents(events []monitor.Event, query string) []monitor.Event {
+func filterEvents(events []monitor.Event, query string, watched watchlist) []monitor.Event {
 	if query == "" {
 		return events
 	}
 	matches := make([]monitor.Event, 0, len(events))
 	for _, event := range events {
-		if matchesQuery(eventHaystack(event), query) {
+		if matchesQuery(eventHaystack(event, watched), query) {
 			matches = append(matches, event)
 		}
 	}
