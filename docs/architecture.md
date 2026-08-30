@@ -145,11 +145,3 @@ never touches the device map.
 
 `emit` drops events rather than blocking when nobody is draining the log, so a
 stalled front end can never wedge the state machine.
-
-## Testing it
-
-`monitor` depends on the `Scanner` and `Prober` interfaces rather than on
-`scan` and `probe` directly. Both real implementations need a raw socket and
-therefore privileges; the fakes in `internal/mocks` need neither, so the state
-machine — debounce, event emission, probe scheduling — is fully testable
-without touching a network.
