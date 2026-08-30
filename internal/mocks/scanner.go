@@ -7,6 +7,7 @@ package mocks
 
 import (
 	"context"
+	"net/netip"
 	"sync"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 type Scanner struct {
 	mu        sync.Mutex
 	sweeps    int
+	swept     [][]netip.Addr
 	sweepErr  error
 	listenErr error
 
@@ -51,11 +53,20 @@ func (s *Scanner) Listen(ctx context.Context) error {
 	return ctx.Err()
 }
 
-func (s *Scanner) Sweep(ctx context.Context, spacing time.Duration) error {
+func (s *Scanner) Sweep(ctx context.Context, targets []netip.Addr, spacing time.Duration) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.sweeps++
+	s.swept = append(s.swept, append([]netip.Addr(nil), targets...))
 	return s.sweepErr
+}
+
+// SweptTargets returns the address list handed to each sweep, so tests can
+// assert on what was asked rather than only on how often.
+func (s *Scanner) SweptTargets() [][]netip.Addr {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([][]netip.Addr(nil), s.swept...)
 }
 
 func (s *Scanner) SweepCount() int {

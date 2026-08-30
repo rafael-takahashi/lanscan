@@ -20,10 +20,6 @@ type Iface struct {
 	Wireless bool
 }
 
-// maxSweepablePrefix rejects prefixes wider than /16: sweeping them is not
-// something a LAN monitor should attempt.
-const maxSweepablePrefix = 16
-
 // Detect picks the interface serving the given subnet, or - when subnet is
 // empty - the first up, non-loopback interface holding a private IPv4 address.
 func Detect(subnet string) (*Iface, error) {
@@ -104,34 +100,40 @@ func prefixMatches(prefix netip.Prefix, self netip.Addr, wanted netip.Prefix) bo
 	return self.IsPrivate()
 }
 
-// Hosts returns every usable host address in the subnet, excluding the network
-// and broadcast addresses.
-func (i *Iface) Hosts() ([]netip.Addr, error) {
+// HostCount is how many usable host addresses the subnet holds, excluding the
+// network and broadcast addresses. A /31 or /32 has neither, so it counts as
+// the single address it describes.
+func (i *Iface) HostCount() int {
 	bits := i.Prefix.Bits()
-	if bits < maxSweepablePrefix {
-		return nil, fmt.Errorf("subnet %s is too large to sweep (limit is /%d)", i.Prefix, maxSweepablePrefix)
-	}
-	// A /31 or /32 has no network or broadcast address to skip.
 	if bits >= 31 {
-		return []netip.Addr{i.Prefix.Addr()}, nil
+		return 1
 	}
-	return hostRange(i.Prefix), nil
+	return int(uint64(1)<<(32-bits)) - 2
 }
 
-func hostRange(prefix netip.Prefix) []netip.Addr {
-	broadcast := broadcastAddr(prefix)
-	var hosts []netip.Addr
-	for addr := prefix.Addr().Next(); prefix.Contains(addr) && addr != broadcast; addr = addr.Next() {
-		hosts = append(hosts, addr)
+// HostAt returns the index-th usable host address, counting from the first
+// after the network address. Indices outside the subnet yield the zero Addr.
+//
+// Addresses are generated on demand rather than materialised as a slice: a
+// sweep walks a slice of the range per tick, and a large subnet must not cost
+// an allocation of millions of addresses to ask about a few hundred of them.
+func (i *Iface) HostAt(index int) netip.Addr {
+	if index < 0 || index >= i.HostCount() {
+		return netip.Addr{}
 	}
-	return hosts
+	if i.Prefix.Bits() >= 31 {
+		return i.Prefix.Addr()
+	}
+	return addrFromUint32(toUint32(i.Prefix.Masked().Addr()) + 1 + uint32(index))
 }
 
-func broadcastAddr(prefix netip.Prefix) netip.Addr {
-	base := prefix.Addr().As4()
-	network := uint32(base[0])<<24 | uint32(base[1])<<16 | uint32(base[2])<<8 | uint32(base[3])
-	last := network | (uint32(1)<<(32-prefix.Bits()) - 1)
-	return netip.AddrFrom4([4]byte{byte(last >> 24), byte(last >> 16), byte(last >> 8), byte(last)})
+func toUint32(addr netip.Addr) uint32 {
+	b := addr.As4()
+	return uint32(b[0])<<24 | uint32(b[1])<<16 | uint32(b[2])<<8 | uint32(b[3])
+}
+
+func addrFromUint32(v uint32) netip.Addr {
+	return netip.AddrFrom4([4]byte{byte(v >> 24), byte(v >> 16), byte(v >> 8), byte(v)})
 }
 
 // isWireless asks sysfs, which exposes a wireless directory only for

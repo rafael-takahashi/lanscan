@@ -1,7 +1,7 @@
 // Package scan discovers hosts on the local segment via ARP.
 //
 // A single raw socket serves two purposes at once. An active sweep broadcasts
-// a request for every address in the subnet, and a reader goroutine consumes
+// a request for each address it is handed, and a reader goroutine consumes
 // every ARP packet the interface sees - replies to our own requests, and the
 // unsolicited requests and announcements devices emit when they join. The
 // second half is what makes joins appear the moment they happen instead of on
@@ -121,21 +121,23 @@ func (s *Scanner) publish(ctx context.Context, sighting Sighting) error {
 	}
 }
 
-// Sweep broadcasts an ARP request for every host address in the subnet.
-// Results arrive asynchronously on the sightings channel; this returns as soon
-// as the last request is written.
+// Sweep broadcasts an ARP request for each of the given addresses. Results
+// arrive asynchronously on the sightings channel; this returns as soon as the
+// last request is written.
+//
+// Which addresses to ask about is the monitor's decision, not the scanner's:
+// the cost of a sweep is the length of this list, and keeping that bounded is
+// what lets a large subnet be monitored at all.
 //
 // Requests are spaced apart so a /24 doesn't hand the kernel 254 frames at
 // once, which on Wi-Fi tends to drop replies rather than deliver them faster.
-func (s *Scanner) Sweep(ctx context.Context, spacing time.Duration) error {
-	hosts, err := s.ifi.Hosts()
-	if err != nil {
-		return err
-	}
+func (s *Scanner) Sweep(ctx context.Context, targets []netip.Addr, spacing time.Duration) error {
 	ticker := time.NewTicker(spacing)
 	defer ticker.Stop()
-	for _, ip := range hosts {
-		if ip == s.ifi.Self {
+	for _, ip := range targets {
+		// Our own address is answered by the kernel, not by the wire, and an
+		// invalid one is a caller's off-by-one - neither is worth a frame.
+		if ip == s.ifi.Self || !ip.IsValid() {
 			continue
 		}
 		if err := s.request(ip); err != nil {

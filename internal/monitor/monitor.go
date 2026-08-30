@@ -8,6 +8,9 @@ package monitor
 
 import (
 	"context"
+	"fmt"
+	"net/netip"
+	"slices"
 	"time"
 
 	"lanscan/internal/device"
@@ -28,7 +31,7 @@ type Monitor struct {
 
 	events chan Event
 
-	sweepDone chan time.Time
+	sweepDone chan sweepOutcome
 	probes    chan probeResult
 	snapshots chan chan []device.Device
 
@@ -46,6 +49,23 @@ type Monitor struct {
 	// decline to answer ICMP from one where the probe is reaching nobody.
 	pingAnswered    bool
 	pingsUnanswered int
+
+	// discoveryCursor is how far the rolling walk of the address space has
+	// got. It wraps rather than finishing: an address that answered nothing an
+	// hour ago may answer now.
+	discoveryCursor int
+	// sweeping guards against a second sweep starting while one is in flight,
+	// which would put two writers on one ARP socket and multiply the very
+	// broadcast load the request spacing exists to limit.
+	sweeping        bool
+	overrunReported bool
+}
+
+// sweepOutcome closes out one sweep. The failed case matters as much as the
+// successful one, because it is what releases the in-flight guard.
+type sweepOutcome struct {
+	startedAt time.Time
+	completed bool
 }
 
 func New(ifi *netif.Iface, scanner Scanner, prober Prober, cfg Config) *Monitor {
@@ -55,7 +75,7 @@ func New(ifi *netif.Iface, scanner Scanner, prober Prober, cfg Config) *Monitor 
 		scanner:     scanner,
 		prober:      prober,
 		events:      make(chan Event, eventBuffer),
-		sweepDone:   make(chan time.Time, 1),
+		sweepDone:   make(chan sweepOutcome, 1),
 		probes:      make(chan probeResult, probeBuffer),
 		snapshots:   make(chan chan []device.Device),
 		devices:     map[string]*device.Device{},
@@ -98,7 +118,44 @@ func (m *Monitor) Run(ctx context.Context) error {
 func (m *Monitor) announceStart(ctx context.Context) {
 	m.addSelf()
 	m.emit(Event{Kind: EventInfo, At: time.Now(), Text: startupNotice(m.ifi)})
+	if notice := m.discoveryNotice(); notice != "" {
+		m.emit(Event{Kind: EventInfo, At: time.Now(), Text: notice})
+	}
 	go m.listen(ctx)
+}
+
+// slowDiscoveryPass is when a full walk of the address space is long enough to
+// be worth mentioning at startup.
+const slowDiscoveryPass = 2 * time.Minute
+
+// discoveryNotice states the one cost of rationing the walk: on a large subnet
+// a device that is online, silent and never seen before can take a full pass
+// to appear. Devices that announce themselves - which is nearly all of them -
+// are unaffected, and so is every device already in the table.
+func (m *Monitor) discoveryNotice() string {
+	pass := m.discoveryPass()
+	if pass < slowDiscoveryPass {
+		return ""
+	}
+	return "a full sweep of " + m.ifi.Prefix.String() + " takes " + roughly(pass) +
+		"; devices that announce themselves still appear at once"
+}
+
+// discoveryPass is how long the rolling walk needs to reach every address.
+func (m *Monitor) discoveryPass() time.Duration {
+	batch := m.discoveryBatch()
+	if batch <= 0 {
+		return 0
+	}
+	ticks := (m.ifi.HostCount() + batch - 1) / batch
+	return time.Duration(ticks) * m.cfg.SweepInterval
+}
+
+func roughly(d time.Duration) string {
+	if d < time.Hour {
+		return fmt.Sprintf("~%dm", int(d.Round(time.Minute).Minutes()))
+	}
+	return fmt.Sprintf("~%.1fh", d.Hours())
 }
 
 func (m *Monitor) listen(ctx context.Context) {
@@ -120,8 +177,11 @@ func (m *Monitor) dispatch(ctx context.Context, sweepTick <-chan time.Time) erro
 			m.observe(ctx, sighting)
 		case <-sweepTick:
 			m.startSweep(ctx)
-		case startedAt := <-m.sweepDone:
-			m.reconcile(startedAt)
+		case outcome := <-m.sweepDone:
+			m.sweeping = false
+			if outcome.completed {
+				m.reconcile(outcome.startedAt)
+			}
 		case result := <-m.probes:
 			m.applyProbe(result)
 		case reply := <-m.snapshots:
@@ -143,28 +203,109 @@ func startupNotice(ifi *netif.Iface) string {
 // startSweep fires a sweep in the background and reports the start time back
 // once replies have had time to arrive.
 func (m *Monitor) startSweep(ctx context.Context) {
+	if m.sweeping {
+		m.reportSweepOverrun()
+		return
+	}
+	targets := m.sweepTargets()
+	m.sweeping = true
 	startedAt := time.Now()
 	go func() {
-		if err := m.scanner.Sweep(ctx, m.cfg.RequestSpacing); err != nil {
+		if err := m.scanner.Sweep(ctx, targets, m.cfg.RequestSpacing); err != nil {
 			if ctx.Err() == nil {
 				m.emit(Event{Kind: EventError, At: time.Now(), Text: "sweep failed: " + err.Error()})
 			}
+			m.finishSweep(ctx, sweepOutcome{startedAt: startedAt})
 			return
 		}
-		m.reportSweepDone(ctx, startedAt)
+		m.finishSweep(ctx, sweepOutcome{startedAt: startedAt, completed: true})
 	}()
 }
 
-func (m *Monitor) reportSweepDone(ctx context.Context, startedAt time.Time) {
+// reportSweepOverrun explains a skipped tick once. It means -interval is
+// shorter than a sweep plus its reply grace, which is a setting the user chose
+// and can change; repeating it every tick would bury the log.
+func (m *Monitor) reportSweepOverrun() {
+	if m.overrunReported {
+		return
+	}
+	m.overrunReported = true
+	m.emit(Event{Kind: EventInfo, At: time.Now(),
+		Text: "sweep still running at the next tick; -interval is shorter than a sweep takes"})
+}
+
+func (m *Monitor) finishSweep(ctx context.Context, outcome sweepOutcome) {
 	select {
 	case <-time.After(m.cfg.ReplyGrace):
 	case <-ctx.Done():
 		return
 	}
 	select {
-	case m.sweepDone <- startedAt:
+	case m.sweepDone <- outcome:
 	case <-ctx.Done():
 	}
+}
+
+// sweepTargets is one tick's worth of ARP requests: every device we already
+// know, plus a slice of the addresses we have not walked recently.
+//
+// The split is what makes a sweep cost the same on a /16 as on a /24. Presence
+// - has a known device gone quiet? - only ever needed the known devices, and
+// there are tens of those on any network. Walking the address space is
+// discovery, and discovery is a backstop: a device that joins announces itself
+// and the listener hears it within a second, so the walk can be spread over as
+// many ticks as the subnet needs.
+func (m *Monitor) sweepTargets() []netip.Addr {
+	targets := m.knownAddrs()
+	asked := make(map[netip.Addr]bool, len(targets))
+	for _, ip := range targets {
+		asked[ip] = true
+	}
+	for _, ip := range m.discoverySlice() {
+		if !asked[ip] {
+			targets = append(targets, ip)
+		}
+	}
+	return targets
+}
+
+// knownAddrs is every device in the table, offline ones included: an offline
+// row is one we are still waiting to see again, and asking is how we notice it
+// came back.
+func (m *Monitor) knownAddrs() []netip.Addr {
+	addrs := make([]netip.Addr, 0, len(m.devices))
+	for _, tracked := range m.devices {
+		if tracked.IsSelf {
+			continue
+		}
+		addrs = append(addrs, tracked.IP)
+	}
+	slices.SortFunc(addrs, func(a, b netip.Addr) int { return a.Compare(b) })
+	return addrs
+}
+
+// discoverySlice advances the rolling walk by one tick's worth of addresses.
+func (m *Monitor) discoverySlice() []netip.Addr {
+	total := m.ifi.HostCount()
+	if total <= 0 {
+		return nil
+	}
+	count := min(m.discoveryBatch(), total)
+	addrs := make([]netip.Addr, 0, count)
+	for i := 0; i < count; i++ {
+		addrs = append(addrs, m.ifi.HostAt((m.discoveryCursor+i)%total))
+	}
+	m.discoveryCursor = (m.discoveryCursor + count) % total
+	return addrs
+}
+
+// discoveryBatch turns the tick's time budget into a number of addresses,
+// since what the budget really rations is airtime, not arithmetic.
+func (m *Monitor) discoveryBatch() int {
+	if m.cfg.RequestSpacing <= 0 {
+		return m.ifi.HostCount()
+	}
+	return max(1, int(m.cfg.DiscoveryBudget/m.cfg.RequestSpacing))
 }
 
 // emit posts an event, dropping it rather than stalling the state machine if

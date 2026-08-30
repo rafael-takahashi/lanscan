@@ -6,54 +6,65 @@ import (
 	"testing"
 )
 
-func TestHostsExcludesNetworkAndBroadcast(t *testing.T) {
+func TestHostAtExcludesNetworkAndBroadcast(t *testing.T) {
 	i := &Iface{Prefix: netip.MustParsePrefix("192.168.18.0/24")}
-	hosts, err := i.Hosts()
-	if err != nil {
-		t.Fatal(err)
+
+	if got := i.HostCount(); got != 254 {
+		t.Fatalf("HostCount = %d, want 254", got)
 	}
-	if len(hosts) != 254 {
-		t.Fatalf("got %d hosts, want 254", len(hosts))
+	if got := i.HostAt(0); got != netip.MustParseAddr("192.168.18.1") {
+		t.Errorf("first host = %s, want .1", got)
 	}
-	if hosts[0] != netip.MustParseAddr("192.168.18.1") {
-		t.Errorf("first host = %s, want .1", hosts[0])
+	if got := i.HostAt(253); got != netip.MustParseAddr("192.168.18.254") {
+		t.Errorf("last host = %s, want .254", got)
 	}
-	if last := hosts[len(hosts)-1]; last != netip.MustParseAddr("192.168.18.254") {
-		t.Errorf("last host = %s, want .254", last)
+	// The broadcast address is one past the end and must stay unreachable.
+	if got := i.HostAt(254); got.IsValid() {
+		t.Errorf("index past the end returned %s, want the zero Addr", got)
+	}
+	if got := i.HostAt(-1); got.IsValid() {
+		t.Errorf("negative index returned %s, want the zero Addr", got)
 	}
 }
 
-func TestHostsSmallPrefix(t *testing.T) {
-	i := &Iface{Prefix: netip.MustParsePrefix("10.0.0.0/29")}
-	hosts, err := i.Hosts()
-	if err != nil {
-		t.Fatal(err)
+func TestHostAtSmallPrefixes(t *testing.T) {
+	small := &Iface{Prefix: netip.MustParsePrefix("10.0.0.0/29")}
+	if got := small.HostCount(); got != 6 {
+		t.Fatalf("/29 HostCount = %d, want 6", got)
 	}
-	if len(hosts) != 6 {
-		t.Fatalf("got %d hosts, want 6", len(hosts))
+	if got := small.HostAt(5); got != netip.MustParseAddr("10.0.0.6") {
+		t.Errorf("last /29 host = %s, want 10.0.0.6", got)
 	}
-	if hosts[len(hosts)-1] != netip.MustParseAddr("10.0.0.6") {
-		t.Errorf("last host = %s, want 10.0.0.6", hosts[len(hosts)-1])
+
+	// A /31 or /32 has no network or broadcast address to exclude, so the
+	// single address it describes is a host.
+	point := &Iface{Prefix: netip.MustParsePrefix("10.0.0.5/32")}
+	if got := point.HostCount(); got != 1 {
+		t.Fatalf("/32 HostCount = %d, want 1", got)
+	}
+	if got := point.HostAt(0); got != netip.MustParseAddr("10.0.0.5") {
+		t.Errorf("/32 host = %s, want 10.0.0.5", got)
 	}
 }
 
-func TestHostsRejectsHugePrefix(t *testing.T) {
+// A large subnet is walked a slice at a time, so it must cost arithmetic
+// rather than an allocation of millions of addresses. Anything that
+// materialised the range would hang or exhaust memory here.
+func TestHostAtHandlesLargePrefixesLazily(t *testing.T) {
 	i := &Iface{Prefix: netip.MustParsePrefix("10.0.0.0/8")}
-	if _, err := i.Hosts(); err == nil {
-		t.Fatal("expected /8 to be rejected as too large to sweep")
-	}
-}
 
-func TestBroadcastAddr(t *testing.T) {
-	cases := map[string]string{
-		"192.168.18.0/24": "192.168.18.255",
-		"10.0.0.0/29":     "10.0.0.7",
-		"172.16.0.0/16":   "172.16.255.255",
+	if got := i.HostCount(); got != 16777214 {
+		t.Fatalf("/8 HostCount = %d, want 16777214", got)
 	}
-	for prefix, want := range cases {
-		got := broadcastAddr(netip.MustParsePrefix(prefix))
-		if got != netip.MustParseAddr(want) {
-			t.Errorf("broadcastAddr(%s) = %s, want %s", prefix, got, want)
+	cases := map[int]string{
+		0:        "10.0.0.1",
+		254:      "10.0.0.255",
+		255:      "10.0.1.0",
+		16777213: "10.255.255.254",
+	}
+	for index, want := range cases {
+		if got := i.HostAt(index); got != netip.MustParseAddr(want) {
+			t.Errorf("HostAt(%d) = %s, want %s", index, got, want)
 		}
 	}
 }

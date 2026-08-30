@@ -29,8 +29,8 @@ second — no polling involved.
 
 A device leaving sends nothing. Silence is not a packet, so absence can only be
 inferred by asking repeatedly and noticing no answer. That is what the sweep is
-for: every `SweepInterval`, broadcast an ARP request to every address in the
-subnet and see who replies.
+for: every `SweepInterval`, broadcast an ARP request to a list of addresses and
+see who replies.
 
 | | How | Delay |
 | --- | --- | --- |
@@ -53,6 +53,38 @@ Detection lands two sweeps plus `ReplyGrace` after the last reply, so 12–22 s
 depending on where in the cycle the device dropped. `ReplyGrace` (2 s) is the
 pause before a sweep is declared finished, so replies still in flight count
 against the sweep that asked for them.
+
+## What a sweep asks, and why it isn't the whole subnet
+
+Requests are spaced `RequestSpacing` (2 ms) apart, because handing the kernel
+254 frames at once makes Wi-Fi drop replies rather than deliver them faster.
+That pacing makes a sweep's duration proportional to how many addresses it
+asks about — and asking about every address in the subnet made it proportional
+to the *prefix*, which a /16 turns into 131 s against a 10 s interval.
+
+So the sweep is two jobs, and only one of them scales with the prefix:
+
+| Job | Asks | Cost scales with |
+| --- | --- | --- |
+| **Presence** — has a known device gone quiet? | every device in the table | number of devices (~tens) |
+| **Discovery** — is there anything at an address we've never heard from? | a slice of the address space | bounded by `DiscoveryBudget` |
+
+Presence is what `reconcile` needs, and it never needed the address space at
+all. Discovery walks the rest on a cursor that advances each tick and wraps at
+the end, spending at most `DiscoveryBudget` (1 s, so 500 addresses at the
+default spacing) per tick. A /24 is therefore covered in a single tick exactly
+as before; a /16 takes minutes per pass, and says so at startup.
+
+That the walk is slow on a large subnet costs little, because discovery is a
+backstop: a device that joins announces itself, and the listener hears it in
+about a second. Only a host that was already online, has stayed silent, and
+was never seen before waits for the walk to reach it.
+
+A sweep therefore has a fixed ceiling on its duration whatever the subnet, and
+`startSweep` still refuses to begin one while another is in flight — reachable
+with an `-interval` shorter than a sweep plus its grace. The skipped tick is
+reported once, since it means the configuration, not the network, needs
+changing.
 
 ## A device's life
 
@@ -78,7 +110,7 @@ machine. Each has its own policy about when it is worth repeating:
 | Job | When it runs | Why |
 | --- | --- | --- |
 | Vendor lookup | on sighting, in-process | local OUI database, no round trip |
-| `Ping` | once per sweep per device | latency and TTL; arrivals skip the throttle so a new row isn't blank |
+| `Ping` | once per sweep interval per device | latency and TTL; arrivals skip the throttle so a new row isn't blank |
 | `Hostname` | until it succeeds, retried every 5 min | devices often start answering mDNS only later |
 | `DeepScan` | once per device, ever | `nmap -sV -O` costs minutes |
 
