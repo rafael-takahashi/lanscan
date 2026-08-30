@@ -95,7 +95,7 @@ func (m Model) watchedCount() string {
 }
 
 func (m Model) footer() string {
-	keys := []string{"tab pane", "/ filter", "space watch", "n notify", "q quit"}
+	keys := []string{"tab pane", "pgup/pgdn page", "/ filter", "space watch", "n notify", "q quit"}
 	hint := styMuted.Render(strings.Join(keys, "  ·  "))
 	return spread(hint, m.notifyNote(), m.width)
 }
@@ -124,18 +124,29 @@ func spread(left, right string, width int) string {
 }
 
 func (m Model) devicePane(w, h int) string {
-	// A detail box only earns its space once the table has room to be useful.
-	tableHeight := h - detailHeight
-	showDetail := tableHeight >= minTableHeight
-	if !showDetail {
-		tableHeight = h
-	}
+	tableHeight, showDetail := tableSplit(h)
 	devices := m.visibleDevices()
 	table := fill(m.deviceRows(devices, w, tableHeight), tableHeight)
 	if !showDetail {
 		return table
 	}
 	return table + "\n" + m.detail(devices, w, detailHeight)
+}
+
+// tableSplit divides the device pane between table and detail box. The box
+// only earns its space once the table has room left to be useful.
+func tableSplit(h int) (tableHeight int, showDetail bool) {
+	if h-detailHeight >= minTableHeight {
+		return h - detailHeight, true
+	}
+	return h, false
+}
+
+// deviceRowsVisible is the number of device rows on screen. Paging needs it,
+// so it reproduces the height dashboard hands to devicePane.
+func (m Model) deviceRowsVisible() int {
+	tableHeight, _ := tableSplit(m.height - 5) // header, footer, border, title
+	return max(1, tableHeight-1)               // minus the column header line
 }
 
 func (m Model) deviceRows(devices []device.Device, w, tableHeight int) []string {
