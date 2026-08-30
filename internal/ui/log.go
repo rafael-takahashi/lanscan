@@ -126,14 +126,22 @@ func splitAtWidth(text string, width int) (head, tail string) {
 }
 
 func (m Model) logPane(w, h int) string {
-	if len(m.log) == 0 {
-		return fill([]string{styMuted.Render("no events yet")}, h)
+	events := m.visibleLog()
+	if len(events) == 0 {
+		return fill([]string{styMuted.Render(m.emptyLogNote())}, h)
 	}
 	if m.logStick {
-		return fill(tailLines(m.log, w, h), h)
+		return fill(tailLines(events, w, h), h)
 	}
-	offset := clamp(m.logOff, 0, len(m.log)-1)
-	return fill(headLines(m.log[offset:], w, h), h)
+	offset := clamp(m.logOff, 0, len(events)-1)
+	return fill(headLines(events[offset:], w, h), h)
+}
+
+func (m Model) emptyLogNote() string {
+	if m.logFilter.active() {
+		return "no events match this filter"
+	}
+	return "no events yet"
 }
 
 // tailLines renders backwards from the newest entry, so the last visible line

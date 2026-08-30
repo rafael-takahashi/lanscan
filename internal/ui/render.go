@@ -44,9 +44,9 @@ func (m Model) dashboard() string {
 	leftWidth, rightWidth := m.paneWidths()
 
 	// A pane's border costs 2 cells and its padding another 2.
-	devices := pane("Devices", m.focus == focusDevices, leftWidth-2, paneHeight-2,
+	devices := pane(m.deviceTitle(), m.focus == focusDevices, leftWidth-2, paneHeight-2,
 		m.devicePane(leftWidth-4, paneHeight-3))
-	events := pane("Events", m.focus == focusLog, rightWidth-2, paneHeight-2,
+	events := pane(m.logTitle(), m.focus == focusLog, rightWidth-2, paneHeight-2,
 		m.logPane(rightWidth-4, paneHeight-3))
 
 	return lipgloss.JoinVertical(lipgloss.Left,
@@ -54,6 +54,16 @@ func (m Model) dashboard() string {
 		lipgloss.JoinHorizontal(lipgloss.Top, devices, events),
 		m.footer(),
 	)
+}
+
+// The pane titles carry their filter, because a narrowed pane that looks like
+// a full one is the one way this feature can mislead.
+func (m Model) deviceTitle() string {
+	return "Devices" + m.deviceFilter.label(len(m.visibleDevices()), len(m.devices))
+}
+
+func (m Model) logTitle() string {
+	return "Events" + m.logFilter.label(len(m.visibleLog()), len(m.log))
 }
 
 func (m Model) header() string {
@@ -72,7 +82,7 @@ func (m Model) header() string {
 }
 
 func (m Model) footer() string {
-	keys := []string{"tab pane", "↑/↓ move", "q quit"}
+	keys := []string{"tab pane", "/ filter", "↑/↓ move", "q quit"}
 	hint := styMuted.Render(strings.Join(keys, "  ·  "))
 	note := ""
 	if !m.notifier.Enabled {
@@ -97,24 +107,34 @@ func (m Model) devicePane(w, h int) string {
 	if !showDetail {
 		tableHeight = h
 	}
-	table := fill(m.deviceRows(w, tableHeight), tableHeight)
+	devices := m.visibleDevices()
+	table := fill(m.deviceRows(devices, w, tableHeight), tableHeight)
 	if !showDetail {
 		return table
 	}
-	return table + "\n" + m.detail(w, detailHeight)
+	return table + "\n" + m.detail(devices, w, detailHeight)
 }
 
-func (m Model) deviceRows(w, tableHeight int) []string {
-	cols := layoutColumns(w, m.devices)
+func (m Model) deviceRows(devices []device.Device, w, tableHeight int) []string {
+	cols := layoutColumns(w, devices)
 	lines := []string{styHeader.Render(renderRow(cols, headerCells()))}
-	if len(m.devices) == 0 {
-		return append(lines, styMuted.Render("no devices seen yet — first sweep in progress"))
+	if len(devices) == 0 {
+		return append(lines, styMuted.Render(m.emptyDeviceNote()))
 	}
 	visible := tableHeight - 1 // minus the header line
-	for i := scrollStart(m.cursor, visible); i < len(m.devices) && len(lines) <= visible; i++ {
-		lines = append(lines, truncate(m.deviceRow(cols, i), w))
+	for i := scrollStart(m.cursor, visible); i < len(devices) && len(lines) <= visible; i++ {
+		lines = append(lines, truncate(m.deviceRow(cols, devices, i), w))
 	}
 	return lines
+}
+
+// emptyDeviceNote distinguishes a network we haven't seen yet from a query
+// that excluded everything - the same blank table means opposite things.
+func (m Model) emptyDeviceNote() string {
+	if m.deviceFilter.active() {
+		return "no devices match this filter"
+	}
+	return "no devices seen yet — first sweep in progress"
 }
 
 // scrollStart keeps the cursor in view by scrolling only once it would fall
@@ -126,8 +146,8 @@ func scrollStart(cursor, visible int) int {
 	return cursor - visible + 1
 }
 
-func (m Model) deviceRow(cols []column, index int) string {
-	row := renderRow(cols, deviceCells(m.devices[index]))
+func (m Model) deviceRow(cols []column, devices []device.Device, index int) string {
+	row := renderRow(cols, deviceCells(devices[index]))
 	if index == m.cursor && m.focus == focusDevices {
 		return stySelected.Render(selectionMarker) + row
 	}
@@ -319,12 +339,12 @@ func firstNonEmpty(vals ...string) string {
 
 // detail renders everything about the selected device that doesn't fit in a
 // table column.
-func (m Model) detail(w, h int) string {
+func (m Model) detail(devices []device.Device, w, h int) string {
 	rule := styMuted.Render(strings.Repeat("─", max(0, w)))
-	if len(m.devices) == 0 || m.cursor >= len(m.devices) {
+	if len(devices) == 0 || m.cursor >= len(devices) {
 		return fill([]string{rule}, h)
 	}
-	selected := m.devices[m.cursor]
+	selected := devices[m.cursor]
 	// The detail pane carries the full values the table had to abbreviate.
 	lines := []string{
 		rule,

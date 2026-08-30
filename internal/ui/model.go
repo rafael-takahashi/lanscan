@@ -45,6 +45,9 @@ type Model struct {
 	logOff   int  // first visible log line
 	logStick bool // keep the log pinned to the newest entry
 
+	deviceFilter filter
+	logFilter    filter
+
 	width, height int
 	ready         bool
 	quitting      bool
@@ -116,7 +119,27 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m *Model) setDevices(devices []device.Device) {
 	m.devices = devices
-	m.cursor = clamp(m.cursor, 0, max(0, len(m.devices)-1))
+	m.cursor = clamp(m.cursor, 0, max(0, len(m.visibleDevices())-1))
+}
+
+// visibleDevices and visibleLog are what every reader must go through -
+// rows, detail box, cursor, scrolling - so that a filtered pane navigates
+// within its matches instead of around invisible entries.
+func (m Model) visibleDevices() []device.Device {
+	return filterDevices(m.devices, m.deviceFilter.query)
+}
+
+func (m Model) visibleLog() []monitor.Event {
+	return filterEvents(m.log, m.logFilter.query)
+}
+
+// activeFilter is the filter belonging to the focused pane; "/" and the keys
+// that follow it always act on whichever pane the user is looking at.
+func (m *Model) activeFilter() *filter {
+	if m.focus == focusDevices {
+		return &m.deviceFilter
+	}
+	return &m.logFilter
 }
 
 func (m *Model) appendEvent(e monitor.Event) {
@@ -155,16 +178,45 @@ const pageStep = 10
 
 func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	key := msg.String()
+	// While the prompt is open every printable key is query text, so the
+	// navigation and quit bindings have to stand down - "q" is a search term
+	// there, not an exit.
+	if f := m.activeFilter(); f.editing {
+		// Tab still changes panes: it is the one binding worth keeping, since
+		// swallowing it strands the query being typed in the wrong pane.
+		if key == "tab" {
+			f.editing = false
+			m.focus = 1 - m.focus
+			return m, nil
+		}
+		*f = f.edit(key)
+		m.clampToFilter()
+		return m, nil
+	}
 	switch {
+	case key == "esc" && m.activeFilter().active():
+		// Esc clears the filter before it quits, so the pane can be restored
+		// without leaving the dashboard.
+		*m.activeFilter() = filter{}
+		m.clampToFilter()
 	case isQuitKey(key):
 		m.quitting = true
 		return m, tea.Quit
+	case key == "/":
+		m.activeFilter().editing = true
 	case key == "tab":
 		m.focus = 1 - m.focus
 	default:
 		m.navigate(key)
 	}
 	return m, nil
+}
+
+// clampToFilter keeps the cursor and the log offset inside the match set,
+// which shrinks and grows under them with every keystroke.
+func (m *Model) clampToFilter() {
+	m.cursor = clamp(m.cursor, 0, max(0, len(m.visibleDevices())-1))
+	m.logOff = clamp(m.logOff, 0, m.maxLogOffset())
 }
 
 func isQuitKey(key string) bool {
@@ -190,7 +242,7 @@ func (m *Model) navigate(key string) {
 
 func (m *Model) move(delta int) {
 	if m.focus == focusDevices {
-		m.cursor = clamp(m.cursor+delta, 0, max(0, len(m.devices)-1))
+		m.cursor = clamp(m.cursor+delta, 0, max(0, len(m.visibleDevices())-1))
 		return
 	}
 	m.scrollLog(delta)
@@ -205,9 +257,10 @@ func (m *Model) move(delta int) {
 // forty short joins do, and counting entries would call that unscrollable.
 func (m Model) maxLogOffset() int {
 	height, width := m.logHeight(), m.logWidth()
+	events := m.visibleLog()
 	lines := 0
-	for i := len(m.log) - 1; i >= 0; i-- {
-		lines += len(entryFor(m.log[i]).render(width))
+	for i := len(events) - 1; i >= 0; i-- {
+		lines += len(entryFor(events[i]).render(width))
 		if lines >= height {
 			return i
 		}
@@ -241,7 +294,7 @@ func (m *Model) moveToStart() {
 
 func (m *Model) moveToEnd() {
 	if m.focus == focusDevices {
-		m.cursor = max(0, len(m.devices)-1)
+		m.cursor = max(0, len(m.visibleDevices())-1)
 		return
 	}
 	m.logOff = m.maxLogOffset()
