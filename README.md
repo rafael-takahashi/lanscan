@@ -141,6 +141,10 @@ so nothing slow ever blocks the state machine or the UI.
 `scan` and `probe` directly, so the state machine can be driven by the fakes in
 `internal/mocks` — the real ones need a raw socket and root.
 
+[`docs/architecture.md`](docs/architecture.md) walks through the runtime in
+diagrams: how joins and leaves are detected differently, the device lifecycle,
+and why a disconnect takes ~20 seconds to show up.
+
 ```bash
 make test              # go test ./...
 go test ./... -race    # the monitor is concurrent; this is the one that matters
