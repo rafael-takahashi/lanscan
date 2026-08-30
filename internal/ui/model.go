@@ -227,7 +227,7 @@ func describe(d device.Device) string {
 	return s
 }
 
-// pageStep is how far pgup/pgdn travel: one screenful of the focused pane,
+// pageStep is how far ctrl+up/ctrl+down travel: one screenful of the focused pane,
 // less a line of overlap so the reader keeps a landmark across the jump. A
 // fixed step would undershoot a tall terminal and overshoot a short one.
 func (m Model) pageStep() int {
@@ -301,9 +301,9 @@ func (m *Model) navigate(key string) {
 		m.move(-1)
 	case "down", "j":
 		m.move(1)
-	case "pgup", "ctrl+b":
+	case "ctrl+up", "ctrl+b":
 		m.move(-m.pageStep())
-	case "pgdown", "ctrl+f":
+	case "ctrl+down", "ctrl+f":
 		m.move(m.pageStep())
 	case "ctrl+u":
 		m.move(-m.halfPageStep())

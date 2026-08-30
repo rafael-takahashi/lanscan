@@ -504,7 +504,7 @@ func TestDevicePagingStaysInTheList(t *testing.T) {
 	for i := 0; i < 30; i++ {
 		m.devices = append(m.devices, device.Device{IP: netip.AddrFrom4([4]byte{192, 168, 1, byte(i)})})
 	}
-	m = press(m, "pgdown")
+	m = press(m, "ctrl+down")
 	if m.cursor < 1 || m.cursor >= len(m.devices) {
 		t.Errorf("cursor = %d after one page down over %d devices", m.cursor, len(m.devices))
 	}
