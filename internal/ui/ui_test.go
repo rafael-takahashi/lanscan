@@ -1,14 +1,17 @@
 package ui
 
 import (
+	"fmt"
 	"net"
 	"net/netip"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/charmbracelet/lipgloss"
 
 	"lanscan/internal/device"
+	"lanscan/internal/monitor"
 )
 
 func TestPadAndTruncate(t *testing.T) {
@@ -232,5 +235,136 @@ func TestLatencyFormatting(t *testing.T) {
 		if got != want {
 			t.Errorf("latency(%v) = %q, want %q", value, got, want)
 		}
+	}
+}
+
+// logModel is a dashboard holding n events, sized so the log pane shows fewer
+// lines than there are entries and scrolling is therefore meaningful.
+func logModel(n int) Model {
+	events := make([]monitor.Event, n)
+	for i := range events {
+		events[i] = monitor.Event{
+			Kind: monitor.EventInfo,
+			At:   time.Date(2026, 1, 1, 0, 0, i, 0, time.UTC),
+			Text: fmt.Sprintf("event %04d", i),
+		}
+	}
+	return Model{log: events, logStick: true, focus: focusLog, width: 80, height: 30}
+}
+
+func (m Model) renderedLog() string { return m.logPane(40, m.logHeight()) }
+
+// Regression: holding a scroll key used to push logOff past the last useful
+// position, where nothing changed on screen. Every one of those presses then
+// had to be undone before the view moved at all, so a long press down cost an
+// equally long press up to escape.
+func TestLogScrollDownStopsAtTheBottom(t *testing.T) {
+	m := logModel(40)
+	for i := 0; i < 300; i++ {
+		m.move(1)
+	}
+
+	if m.logOff != m.maxLogOffset() {
+		t.Errorf("logOff = %d after 300 presses, want the bottom %d", m.logOff, m.maxLogOffset())
+	}
+
+	// One press back must move the view immediately, not after a backlog.
+	atBottom := m.renderedLog()
+	m.move(-1)
+	if m.renderedLog() == atBottom {
+		t.Error("a single press up after scrolling down did not move the view")
+	}
+}
+
+// The same accumulation was reachable from the top of the log.
+func TestLogScrollUpStopsAtTheTop(t *testing.T) {
+	m := logModel(40)
+	for i := 0; i < 300; i++ {
+		m.move(-1)
+	}
+
+	if m.logOff != 0 {
+		t.Errorf("logOff = %d after 300 presses up, want 0", m.logOff)
+	}
+	atTop := m.renderedLog()
+	m.move(1)
+	if m.renderedLog() == atTop {
+		t.Error("a single press down after scrolling up did not move the view")
+	}
+}
+
+// While pinned, the pane follows the newest entry and logOff says nothing
+// about what is on screen. Scrolling must resume from what the user can see,
+// not from a stale offset - otherwise the first keypress jumps to the top.
+func TestLogScrollResumesFromThePinnedView(t *testing.T) {
+	m := logModel(2000)
+	if m.logOff != 0 || !m.logStick {
+		t.Fatalf("fixture is not pinned with a stale offset: logOff=%d stick=%v", m.logOff, m.logStick)
+	}
+	pinned := m.renderedLog()
+
+	m.move(-1)
+
+	if m.logOff != m.maxLogOffset()-1 {
+		t.Errorf("logOff = %d, want one line above the bottom %d", m.logOff, m.maxLogOffset()-1)
+	}
+	if !strings.Contains(m.renderedLog(), "event 1998") {
+		t.Error("scrolling up from the pinned view did not land next to the newest entry")
+	}
+	if strings.Contains(m.renderedLog(), "event 0000") {
+		t.Error("scrolling up from the pinned view jumped to the top of the log")
+	}
+	if m.logStick {
+		t.Error("scrolling away from the newest entry left the log pinned")
+	}
+	if m.renderedLog() == pinned {
+		t.Error("the view did not move")
+	}
+}
+
+// Pressing down while already at the newest entry must be inert, and must
+// keep the log pinned so later events still arrive on screen.
+func TestLogStaysPinnedWhenScrollingPastTheNewestEntry(t *testing.T) {
+	m := logModel(40)
+	m.moveToEnd()
+	pinned := m.renderedLog()
+
+	for i := 0; i < 50; i++ {
+		m.move(1)
+	}
+
+	if !m.logStick {
+		t.Error("scrolling down at the bottom unpinned the log")
+	}
+	if got := m.renderedLog(); got != pinned {
+		t.Error("the view moved below the newest entry")
+	}
+}
+
+// A log shorter than the pane has nowhere to scroll, so the offset must not
+// drift away from zero.
+func TestLogWithNothingToScrollKeepsOffsetAtZero(t *testing.T) {
+	m := logModel(3)
+	for i := 0; i < 20; i++ {
+		m.move(1)
+	}
+
+	if m.logOff != 0 {
+		t.Errorf("logOff = %d, want 0 when every entry already fits", m.logOff)
+	}
+	if !m.logStick {
+		t.Error("a log that cannot scroll became unpinned")
+	}
+}
+
+// Paging is the same code path, so it must respect the same bottom.
+func TestLogPagingRespectsTheBottom(t *testing.T) {
+	m := logModel(40)
+	for i := 0; i < 20; i++ {
+		m.move(pageStep)
+	}
+
+	if m.logOff != m.maxLogOffset() {
+		t.Errorf("logOff = %d after paging down, want the bottom %d", m.logOff, m.maxLogOffset())
 	}
 }
