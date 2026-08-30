@@ -90,6 +90,10 @@ answered, which points at the probe rather than at the hosts.
 The last 8 successful samples are kept per device, and they are what LINK
 reasons over.
 
+A device that is **not on the watch list** is pinged once, on arrival, and not
+again — so its LAT is that first reading rather than a live one. Watch it with
+`space` to have it measured every sweep.
+
 *Code: `internal/probe/ping.go`, `device.RecordLatency`.*
 
 ## LINK — Ethernet or Wi-Fi, from the shape of the latency
@@ -116,6 +120,10 @@ many times slower than the same station moments earlier.
 The asymmetry is deliberate. One lucky sample from an awake Wi-Fi station is
 indistinguishable from a wired host, so a wired claim needs corroboration
 while a Wi-Fi claim does not.
+
+This is why LINK reads `—` for devices that are not on the watch list: they are
+pinged once and so can never reach the three samples an Ethernet verdict needs.
+A randomized MAC still settles it for free, since that signal costs no probe.
 
 *Code: `device.Connection`.*
 

@@ -26,6 +26,9 @@ var (
 
 	styHeader = lipgloss.NewStyle().Bold(true).Foreground(colMuted)
 
+	// styWatch marks the devices singled out for probing and notifications.
+	styWatch = lipgloss.NewStyle().Foreground(colAccent)
+
 	// stySelected marks the highlighted row; the leading bar keeps it
 	// distinguishable on terminals that render reverse video poorly.
 	stySelected = lipgloss.NewStyle().Bold(true).Foreground(colAccent)

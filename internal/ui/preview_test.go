@@ -135,3 +135,14 @@ func TestDetailPaneShowsUnabbreviatedVendor(t *testing.T) {
 		t.Errorf("detail pane missing the full vendor name:\n%s", detail)
 	}
 }
+
+// The watch markers and the header count are the whole of the feature's
+// visible surface, so they earn a harness of their own.
+func TestPreviewWatched(t *testing.T) {
+	m := previewModel()
+	m.watched.toggle(m.devices[1])
+	m.watched.toggle(m.devices[3])
+	view := m.View()
+	fmt.Printf("\n%s\n", view)
+	assertNoLineExceeds(t, view, 110)
+}

@@ -24,6 +24,9 @@ const (
 	// stops earning its space.
 	minTableHeight  = 3
 	selectionMarker = "▎"
+	// watchMarker is a diamond rather than another dot, so it cannot be
+	// mistaken for the round status light beside it.
+	watchMarker = "◆"
 )
 
 func (m Model) View() string {
@@ -75,14 +78,24 @@ func (m Model) header() string {
 	}
 	left := styTitle.Render("lanscan") + styMuted.Render(
 		fmt.Sprintf("  %s on %s", m.ifi.Prefix, m.ifi.Name))
-	right := fmt.Sprintf("%s  %s",
+	right := m.watchedCount() + fmt.Sprintf("%s  %s",
 		styOnline.Render(fmt.Sprintf("%d online", online)),
 		styMuted.Render(fmt.Sprintf("%d known", total)))
 	return spread(left, right, m.width)
 }
 
+// watchedCount announces the narrowing, which is otherwise only visible as row
+// markers the user has to go looking for. Silent when nothing is selected,
+// since an unnarrowed session is the ordinary case.
+func (m Model) watchedCount() string {
+	if m.watched.count() == 0 {
+		return ""
+	}
+	return styWatch.Render(fmt.Sprintf("%d watched", m.watched.count())) + "  "
+}
+
 func (m Model) footer() string {
-	keys := []string{"tab pane", "/ filter", "n notify", "↑/↓ move", "q quit"}
+	keys := []string{"tab pane", "/ filter", "space watch", "n notify", "q quit"}
 	hint := styMuted.Render(strings.Join(keys, "  ·  "))
 	return spread(hint, m.notifyNote(), m.width)
 }
@@ -126,7 +139,7 @@ func (m Model) devicePane(w, h int) string {
 }
 
 func (m Model) deviceRows(devices []device.Device, w, tableHeight int) []string {
-	cols := layoutColumns(w, devices)
+	cols := layoutColumns(w, devices, m.watched)
 	lines := []string{styHeader.Render(renderRow(cols, headerCells()))}
 	if len(devices) == 0 {
 		return append(lines, styMuted.Render(m.emptyDeviceNote()))
@@ -157,7 +170,7 @@ func scrollStart(cursor, visible int) int {
 }
 
 func (m Model) deviceRow(cols []column, devices []device.Device, index int) string {
-	row := renderRow(cols, deviceCells(devices[index]))
+	row := renderRow(cols, deviceCells(devices[index], m.watched))
 	if index == m.cursor && m.focus == focusDevices {
 		return stySelected.Render(selectionMarker) + row
 	}
@@ -180,7 +193,8 @@ type column struct {
 // that their labels are short, so spare width goes to NAME.
 func baseColumns() []column {
 	return []column{
-		{title: "", min: 1, max: 1},
+		{title: "", min: 1, max: 1}, // status dot
+		{title: "", min: 1, max: 1}, // watch marker
 		{title: "IP", min: 9, max: 15},
 		{title: "NAME", min: 4, max: 28, weight: 6},
 		{title: "VENDOR", min: 6, max: 14, weight: 1}, // fits "randomized"
@@ -192,9 +206,9 @@ func baseColumns() []column {
 
 // layoutColumns sizes the table to the rows it will actually show, then fits
 // the result to the available width.
-func layoutColumns(w int, devices []device.Device) []column {
+func layoutColumns(w int, devices []device.Device, watched watchlist) []column {
 	cols := baseColumns()
-	sizeToContent(cols, devices)
+	sizeToContent(cols, devices, watched)
 	if spare := w - totalWidth(cols); spare >= 0 {
 		return growColumns(cols, spare)
 	}
@@ -212,12 +226,12 @@ func totalWidth(cols []column) int {
 	return total
 }
 
-func sizeToContent(cols []column, devices []device.Device) {
+func sizeToContent(cols []column, devices []device.Device, watched watchlist) {
 	for i := range cols {
 		cols[i].width = clamp(lipgloss.Width(cols[i].title), cols[i].min, cols[i].max)
 	}
 	for _, d := range devices {
-		widenFor(cols, deviceCells(d))
+		widenFor(cols, deviceCells(d, watched))
 	}
 }
 
@@ -306,12 +320,13 @@ func renderRow(cols []column, cells []string) string {
 }
 
 func headerCells() []string {
-	return []string{"", "IP", "NAME", "VENDOR", "TYPE", "LINK", "LAT"}
+	return []string{"", "", "IP", "NAME", "VENDOR", "TYPE", "LINK", "LAT"}
 }
 
-func deviceCells(d device.Device) []string {
+func deviceCells(d device.Device, watched watchlist) []string {
 	return []string{
 		statusMark(d),
+		watchMark(d, watched),
 		d.IP.String(),
 		firstNonEmpty(d.Hostname, "—"),
 		d.VendorLabel(),
@@ -319,6 +334,16 @@ func deviceCells(d device.Device) []string {
 		firstNonEmpty(string(d.Connection()), "—"),
 		latency(d),
 	}
+}
+
+// watchMark is blank for every row while nothing is selected: a marker on all
+// of them would be true - an empty list watches everything - but would read as
+// a decision the user never made.
+func watchMark(d device.Device, watched watchlist) string {
+	if !watched.selected(d) {
+		return " "
+	}
+	return styWatch.Render(watchMarker)
 }
 
 func statusMark(d device.Device) string {

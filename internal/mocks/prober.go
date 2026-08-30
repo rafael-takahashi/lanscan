@@ -25,14 +25,23 @@ type Prober struct {
 	pings     int
 	hostnames int
 	deepScans int
+
+	// Per-address counts, for the tests that care which device was probed
+	// rather than how many probes ran - scoping probes to a watch list is only
+	// observable per device.
+	pingsBy     map[netip.Addr]int
+	hostnamesBy map[netip.Addr]int
 }
 
-func NewProber() *Prober { return &Prober{} }
+func NewProber() *Prober {
+	return &Prober{pingsBy: map[netip.Addr]int{}, hostnamesBy: map[netip.Addr]int{}}
+}
 
 func (p *Prober) Ping(ctx context.Context, ip netip.Addr, timeout time.Duration) (probe.PingResult, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.pings++
+	p.pingsBy[ip]++
 	return p.pingResult, p.pingErr
 }
 
@@ -40,6 +49,7 @@ func (p *Prober) Hostname(ctx context.Context, ip netip.Addr, timeout time.Durat
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.hostnames++
+	p.hostnamesBy[ip]++
 	return p.hostname
 }
 
@@ -84,4 +94,11 @@ func (p *Prober) Counts() (pings, hostnames, deepScans int) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.pings, p.hostnames, p.deepScans
+}
+
+// CountsFor is Counts narrowed to one address.
+func (p *Prober) CountsFor(ip netip.Addr) (pings, hostnames int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.pingsBy[ip], p.hostnamesBy[ip]
 }

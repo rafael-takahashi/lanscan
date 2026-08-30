@@ -34,10 +34,14 @@ type Monitor struct {
 	sweepDone chan sweepOutcome
 	probes    chan probeResult
 	snapshots chan chan []device.Device
+	watchlist chan map[string]bool
 
 	// Owned exclusively by Run.
 	devices     map[string]*device.Device
 	pendingName map[string]time.Time
+	// watched narrows recurring enrichment to the devices the user singled
+	// out. Empty means no narrowing was asked for, so everything is enriched.
+	watched map[string]bool
 	// nextPing throttles latency probes. Passive ARP sightings arrive in
 	// bursts from chatty hosts, and one probe goroutine per sighting would be
 	// unbounded.
@@ -78,6 +82,7 @@ func New(ifi *netif.Iface, scanner Scanner, prober Prober, cfg Config) *Monitor 
 		sweepDone:   make(chan sweepOutcome, 1),
 		probes:      make(chan probeResult, probeBuffer),
 		snapshots:   make(chan chan []device.Device),
+		watchlist:   make(chan map[string]bool),
 		devices:     map[string]*device.Device{},
 		pendingName: map[string]time.Time{},
 		nextPing:    map[string]time.Time{},
@@ -102,6 +107,28 @@ func (m *Monitor) Devices(ctx context.Context) []device.Device {
 	case <-ctx.Done():
 		return nil
 	}
+}
+
+// SetWatched narrows recurring enrichment - the per-interval ping and the
+// hostname retries - to the given device keys, as produced by device.Key. An
+// empty or nil map restores enrichment for every device.
+//
+// Arrival enrichment is deliberately not affected: the columns it fills are
+// what a watch list is chosen from, so a device must be described before it can
+// be judged worth watching.
+//
+// Safe to call from any goroutine, including the UI's. The caller must not
+// mutate the map afterwards.
+func (m *Monitor) SetWatched(ctx context.Context, keys map[string]bool) {
+	select {
+	case m.watchlist <- keys:
+	case <-ctx.Done():
+	}
+}
+
+// watching reports whether a device earns recurring enrichment.
+func (m *Monitor) watching(key string) bool {
+	return len(m.watched) == 0 || m.watched[key]
 }
 
 func (m *Monitor) Run(ctx context.Context) error {
@@ -186,6 +213,8 @@ func (m *Monitor) dispatch(ctx context.Context, sweepTick <-chan time.Time) erro
 			m.applyProbe(result)
 		case reply := <-m.snapshots:
 			reply <- m.snapshot()
+		case keys := <-m.watchlist:
+			m.watched = keys
 		}
 	}
 }

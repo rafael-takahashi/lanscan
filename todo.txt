@@ -1,0 +1,2 @@
+- faster scroll
+- can i scroll while filtering?
