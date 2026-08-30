@@ -31,10 +31,23 @@ var echoPayload = []byte("lanscan")
 
 func echoIdentifier() int { return os.Getpid() & 0xffff }
 
+// ErrUnusable marks a failure of the probing machinery itself - no ICMP
+// socket, or a socket that refuses to transmit - as distinct from a host that
+// simply never answered. Only the former says anything about the tool: an
+// unanswered echo is the normal behaviour of a firewalled or sleeping device,
+// and every network has some.
+var ErrUnusable = errors.New("icmp probe unusable")
+
+// Unusable reports whether the error means no device can be measured, rather
+// than this one declining to answer.
+func Unusable(err error) bool { return errors.Is(err, ErrUnusable) }
+
+func unusable(err error) error { return fmt.Errorf("%w: %w", ErrUnusable, err) }
+
 func Ping(ctx context.Context, ip netip.Addr, timeout time.Duration) (PingResult, error) {
 	sock, err := dialICMP()
 	if err != nil {
-		return PingResult{}, err
+		return PingResult{}, unusable(err)
 	}
 	result, err := sock.ping(ctx, ip, timeout)
 	// A raw socket can open cleanly and still refuse every send, which no
@@ -43,15 +56,25 @@ func Ping(ctx context.Context, ip netip.Addr, timeout time.Duration) (PingResult
 	if sock.raw && isSendFailure(err) {
 		return pingDatagram(ctx, ip, timeout)
 	}
-	return result, err
+	return result, classify(err)
 }
 
 func pingDatagram(ctx context.Context, ip netip.Addr, timeout time.Duration) (PingResult, error) {
 	sock, err := dialDatagramICMP()
 	if err != nil {
-		return PingResult{}, err
+		return PingResult{}, unusable(err)
 	}
-	return sock.ping(ctx, ip, timeout)
+	result, err := sock.ping(ctx, ip, timeout)
+	return result, classify(err)
+}
+
+// classify marks a socket that cannot transmit as unusable. A read that timed
+// out is left alone: it describes the host, not the socket.
+func classify(err error) error {
+	if isSendFailure(err) {
+		return unusable(err)
+	}
+	return err
 }
 
 func (s icmpSocket) ping(ctx context.Context, ip netip.Addr, timeout time.Duration) (PingResult, error) {

@@ -42,6 +42,10 @@ type Monitor struct {
 	// pingFailureReported keeps a broken latency probe to one log line rather
 	// than one per device per sweep.
 	pingFailureReported bool
+	// pingAnswered and pingsUnanswered separate a network where some hosts
+	// decline to answer ICMP from one where the probe is reaching nobody.
+	pingAnswered    bool
+	pingsUnanswered int
 }
 
 func New(ifi *netif.Iface, scanner Scanner, prober Prober, cfg Config) *Monitor {

@@ -3,6 +3,7 @@ package monitor
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/netip"
 	"strings"
@@ -527,7 +528,7 @@ func TestDevicesReturnsNilOnCancelledContext(t *testing.T) {
 func TestPingFailureIsReportedOnce(t *testing.T) {
 	m, _, _ := newTestMonitor(fastConfig())
 	tracked := trackDevice(m, onlinePeer())
-	failure := errors.New("no usable ICMP socket")
+	failure := fmt.Errorf("%w: no usable ICMP socket", probe.ErrUnusable)
 
 	for i := 0; i < 4; i++ {
 		m.applyProbe(probeResult{key: tracked.Key(), pingErr: failure})
@@ -542,6 +543,70 @@ func TestPingFailureIsReportedOnce(t *testing.T) {
 	}
 	if !strings.Contains(events[0].Text, failure.Error()) {
 		t.Errorf("event text %q does not carry the underlying error", events[0].Text)
+	}
+}
+
+// Regression: an echo that went unanswered used to be reported as a broken
+// probe. Most networks hold at least one host that never replies to ICMP, so
+// this fired on a healthy run - and, being reported only once, it spent the
+// warning that a genuinely dead socket needed.
+func TestUnansweredPingIsNotReportedAsFailure(t *testing.T) {
+	m, _, _ := newTestMonitor(fastConfig())
+	tracked := trackDevice(m, onlinePeer())
+	timeout := errors.New("read ip 0.0.0.0: raw-read ip4 0.0.0.0: i/o timeout")
+
+	m.applyProbe(probeResult{key: tracked.Key(), pingErr: timeout})
+	if events := drainEvents(m); len(events) != 0 {
+		t.Fatalf("an unanswered echo produced %+v", events)
+	}
+
+	// The one report it never used must still be available afterwards.
+	m.applyProbe(probeResult{key: tracked.Key(),
+		pingErr: fmt.Errorf("%w: no usable ICMP socket", probe.ErrUnusable)})
+	if events := drainEvents(m); len(events) != 1 {
+		t.Errorf("a genuinely unusable probe produced %d events, want 1", len(events))
+	}
+}
+
+// Silence from every device is the one case where unanswered echoes are worth
+// reporting: the probe is reaching nobody.
+func TestTotalPingSilenceIsReportedOnce(t *testing.T) {
+	m, _, _ := newTestMonitor(fastConfig())
+	tracked := trackDevice(m, onlinePeer())
+	timeout := errors.New("i/o timeout")
+
+	for i := 0; i < silentPingLimit-1; i++ {
+		m.applyProbe(probeResult{key: tracked.Key(), pingErr: timeout})
+	}
+	if events := drainEvents(m); len(events) != 0 {
+		t.Fatalf("reported after %d unanswered echoes, too eager: %+v", silentPingLimit-1, events)
+	}
+
+	for i := 0; i < 20; i++ {
+		m.applyProbe(probeResult{key: tracked.Key(), pingErr: timeout})
+	}
+	events := drainEvents(m)
+	if len(events) != 1 {
+		t.Fatalf("total silence produced %d events, want exactly 1", len(events))
+	}
+	if !strings.Contains(events[0].Text, "answering ICMP") {
+		t.Errorf("event text = %q, want it to name the symptom", events[0].Text)
+	}
+}
+
+// One answer proves the probe works, so the firewalled hosts around it are
+// the network's business, not ours.
+func TestSilenceIsNotReportedOnceAnyDeviceAnswers(t *testing.T) {
+	m, _, _ := newTestMonitor(fastConfig())
+	tracked := trackDevice(m, onlinePeer())
+
+	m.applyProbe(probeResult{key: tracked.Key(), ping: &probe.PingResult{LatencyMS: 1.2}})
+	for i := 0; i < 50; i++ {
+		m.applyProbe(probeResult{key: tracked.Key(), pingErr: errors.New("i/o timeout")})
+	}
+
+	if events := drainEvents(m); len(events) != 0 {
+		t.Errorf("unanswered echoes were reported despite a working probe: %+v", events)
 	}
 }
 

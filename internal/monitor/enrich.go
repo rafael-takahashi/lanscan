@@ -101,22 +101,48 @@ func (m *Monitor) applyProbe(result probeResult) {
 		return
 	}
 	applyPing(target, result.ping)
-	m.reportPingFailure(result.pingErr)
+	m.trackPing(result)
 	m.applyHostname(target, result)
 	m.applyDeepScan(target, result)
 }
 
-// reportPingFailure surfaces a broken latency probe once. Without it an empty
-// LINK/LAT column is indistinguishable from a device that simply hasn't been
-// measured yet; with it, the reason appears in the log. Repeating it every
-// sweep would drown the log, so only the first failure is reported.
-func (m *Monitor) reportPingFailure(err error) {
-	if err == nil || m.pingFailureReported {
+// silentPingLimit is how many unanswered echoes, with no answer ever received,
+// count as evidence against the probe rather than against the hosts. A handful
+// of firewalled devices is ordinary; a network where nothing at all replies is
+// the case the log line exists for.
+const silentPingLimit = 8
+
+// trackPing decides whether a ping failure is worth a log line. An unanswered
+// echo is an ordinary property of a firewalled or sleeping host, so reporting
+// one would cry wolf and spend the single report a dead socket needs; but
+// silence from every device, with no answer ever received, is the symptom this
+// warning exists for.
+func (m *Monitor) trackPing(result probeResult) {
+	if result.ping != nil {
+		m.pingAnswered = true
+		return
+	}
+	if result.pingErr == nil {
+		return
+	}
+	if probe.Unusable(result.pingErr) {
+		m.reportPingFailure("latency probe unusable, LINK/LAT will stay empty: " + result.pingErr.Error())
+		return
+	}
+	m.pingsUnanswered++
+	if !m.pingAnswered && m.pingsUnanswered >= silentPingLimit {
+		m.reportPingFailure("no device is answering ICMP, LINK/LAT will stay empty: " + result.pingErr.Error())
+	}
+}
+
+// reportPingFailure emits the diagnosis once. Repeating it every sweep would
+// drown the log, and the condition it describes does not change on its own.
+func (m *Monitor) reportPingFailure(text string) {
+	if m.pingFailureReported {
 		return
 	}
 	m.pingFailureReported = true
-	m.emit(Event{Kind: EventError, At: time.Now(),
-		Text: "latency probe failing, LINK/LAT will stay empty: " + err.Error()})
+	m.emit(Event{Kind: EventError, At: time.Now(), Text: text})
 }
 
 func applyPing(target *device.Device, ping *probe.PingResult) {

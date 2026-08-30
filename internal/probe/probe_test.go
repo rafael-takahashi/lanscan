@@ -2,11 +2,13 @@ package probe
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"lanscan/internal/device"
 	"net"
 	"net/netip"
 	"os"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -311,5 +313,63 @@ func TestFirstResolvedCoversEverySource(t *testing.T) {
 		if got := firstResolved(names); got.Source != source.kind {
 			t.Errorf("source %d: got %q, want %q", i, got.Source, source.kind)
 		}
+	}
+}
+
+// Regression: every ping error looked alike to the monitor, so a host that
+// simply never answers - one exists on most networks - was reported as
+// "latency probe failing" and consumed the single warning reserved for a
+// probe that genuinely cannot run.
+func TestUnusableSeparatesSocketFailuresFromSilence(t *testing.T) {
+	timeout := errors.New("read ip 0.0.0.0: raw-read ip4 0.0.0.0: i/o timeout")
+	if Unusable(timeout) {
+		t.Error("an unanswered echo was classified as an unusable probe")
+	}
+	if Unusable(nil) {
+		t.Error("a nil error was classified as an unusable probe")
+	}
+	if !Unusable(unusable(errors.New("operation not permitted"))) {
+		t.Error("a dial failure was not classified as an unusable probe")
+	}
+	// The cause has to survive the wrapping, because the log line is the only
+	// place the user learns why the probe is dead.
+	if got := unusable(errors.New("operation not permitted")).Error(); !strings.Contains(got, "operation not permitted") {
+		t.Errorf("wrapped error = %q, want the cause carried through", got)
+	}
+}
+
+// classify may only promote a write failure: a socket that cannot transmit is
+// broken, a read that timed out describes the host.
+func TestClassifyOnlyPromotesSendFailures(t *testing.T) {
+	send := sendFailure{err: errors.New("invalid argument")}
+	if !Unusable(classify(send)) {
+		t.Error("a send failure was not promoted to unusable")
+	}
+	read := errors.New("i/o timeout")
+	if err := classify(read); Unusable(err) || err != read {
+		t.Errorf("classify(read) = %v, want it untouched", err)
+	}
+	if err := classify(nil); err != nil {
+		t.Errorf("classify(nil) = %v, want nil", err)
+	}
+}
+
+// End to end: an address nothing answers on must come back as plain silence,
+// not as a broken probe.
+func TestPingToASilentHostIsNotUnusable(t *testing.T) {
+	sock, err := dialICMP()
+	if err != nil {
+		t.Skipf("no ICMP socket available in this environment: %v", err)
+	}
+	sock.conn.Close()
+
+	// 192.0.2.0/24 is TEST-NET-1: reserved for documentation, so nothing on a
+	// real network replies for it.
+	_, err = Ping(context.Background(), netip.MustParseAddr("192.0.2.1"), 100*time.Millisecond)
+	if err == nil {
+		t.Fatal("a reserved documentation address answered an echo")
+	}
+	if Unusable(err) {
+		t.Errorf("silence from %v was reported as an unusable probe: %v", "192.0.2.1", err)
 	}
 }
