@@ -107,8 +107,8 @@ func TestFilterEditBuildsAndAbandonsQueries(t *testing.T) {
 		t.Errorf("query = %q, want %q", f.query, "ap ")
 	}
 	// Named keys are navigation, not text.
-	if f.edit("pgdown").query != "ap " {
-		t.Errorf("a named key leaked into the query: %q", f.edit("pgdown").query)
+	if f.edit("ctrl+down").query != "ap " {
+		t.Errorf("a named key leaked into the query: %q", f.edit("ctrl+down").query)
 	}
 	if got := f.edit("enter"); got.editing || got.query != "ap " {
 		t.Errorf("enter = %+v, want the query kept and the prompt closed", got)

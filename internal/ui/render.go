@@ -95,7 +95,7 @@ func (m Model) watchedCount() string {
 }
 
 func (m Model) footer() string {
-	keys := []string{"tab pane", "pgup/pgdn page", "/ filter", "space watch", "n notify", "q quit"}
+	keys := []string{"tab pane", "^↑/^↓ page", "/ filter", "space watch", "n notify", "q quit"}
 	hint := styMuted.Render(strings.Join(keys, "  ·  "))
 	return spread(hint, m.notifyNote(), m.width)
 }

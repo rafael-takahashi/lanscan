@@ -48,7 +48,7 @@ lanscan -headless            # no UI, one line per event on stdout
 | --- | --- |
 | `tab` | switch focus between the device list and the event log |
 | `↑`/`↓`, `k`/`j` | move within the focused pane |
-| `pgup`/`pgdn`, `ctrl+f`/`ctrl+b` | scroll a screenful of the focused pane |
+| `ctrl+↑`/`ctrl+↓`, `ctrl+b`/`ctrl+f` | scroll a screenful of the focused pane |
 | `ctrl+u`/`ctrl+d` | scroll half a screenful, keeping context in view |
 | `home`/`end`, `g`/`G` | jump to the first or last entry |
 | `space` | watch or unwatch the selected device |
