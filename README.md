@@ -113,21 +113,20 @@ No single signal is reliable, so several weak ones are combined:
 | `nmap -sV -O` open ports | device role | slow; see below |
 
 Modern phones randomize their MAC when joining Wi-Fi, so vendor lookup
-legitimately returns nothing for them — the table says `(randomized MAC)`
-rather than pretending the device is unknown. A device with *no* open ports at
-all is itself strong evidence of a phone or tablet, since they ship locked
-down.
+legitimately returns nothing for them — the table says `randomized` rather
+than pretending the device is unknown. A device with *no* open ports at all is
+itself strong evidence of a phone or tablet, since they ship locked down.
 
 The `nmap` fingerprint takes tens of seconds per host, so it runs **once per
-newly discovered device**, in the background, never on the polling loop. Its
-OS guesses are discarded below 90% accuracy and whenever the host has no open
-ports — nmap emits confident-looking matches across wildly unrelated device
-models in that situation, and they are noise.
+newly discovered device**, in the background, never on the polling loop. OS
+detection additionally needs root, which `CAP_NET_RAW` on this binary does not
+confer on the `nmap` it spawns; without `-nmap-sudo` you still get service
+detection and the TTL-based OS family, but no full fingerprint.
 
-OS detection additionally needs root, which `CAP_NET_RAW` on this binary does
-not confer on the `nmap` it spawns. Without it you still get service detection
-and the TTL-based OS family; pass `-nmap-sudo` to run `nmap` under `sudo -n`
-if you want the full fingerprint.
+A label ending in `?` was inferred from circumstantial evidence; one without
+was observed. **[docs/classification.md](docs/classification.md) covers every
+column** — the precedence each inference follows, the thresholds it uses, and
+where it gives up and prints `—`.
 
 ## Layout
 
