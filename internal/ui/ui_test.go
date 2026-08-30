@@ -368,3 +368,78 @@ func TestLogPagingRespectsTheBottom(t *testing.T) {
 		t.Errorf("logOff = %d after paging down, want the bottom %d", m.logOff, m.maxLogOffset())
 	}
 }
+
+// wrappedLogModel holds entries long enough to wrap onto several lines each,
+// so the pane overflows on far fewer entries than it has lines.
+func wrappedLogModel(n int) Model {
+	events := make([]monitor.Event, n)
+	for i := range events {
+		events[i] = monitor.Event{
+			Kind: monitor.EventError,
+			At:   time.Date(2026, 1, 1, 0, 0, i, 0, time.UTC),
+			Text: fmt.Sprintf("latency probe failing, LINK/LAT will stay empty: "+
+				"write ip4 0.0.0.0 to 192.168.18.%d port 0: invalid argument", i),
+		}
+	}
+	return Model{log: events, logStick: true, focus: focusLog, width: 80, height: 30}
+}
+
+// Regression: the scroll bottom was counted in entries while the pane is
+// measured in lines. A dozen wrapped errors fill far more than a screen, but
+// twelve is fewer than the pane's line count, so the log was declared to have
+// nowhere to scroll and the up key did nothing at all.
+func TestLogScrollsWhenWrappedEntriesOverflowThePane(t *testing.T) {
+	m := wrappedLogModel(12)
+	width, height := m.logWidth(), m.logHeight()
+
+	rendered := 0
+	for _, event := range m.log {
+		rendered += len(entryFor(event).render(width))
+	}
+	if rendered <= height {
+		t.Fatalf("fixture renders %d lines into a %d-line pane; it must overflow", rendered, height)
+	}
+	if m.maxLogOffset() == 0 {
+		t.Fatalf("log of %d entries rendering %d lines was declared unscrollable", len(m.log), rendered)
+	}
+
+	pinned := m.logPane(width, height)
+	m.move(-1)
+	if m.logPane(width, height) == pinned {
+		t.Error("pressing up did not move the view")
+	}
+}
+
+// The bottom is the first entry of the last screenful: the entries from there
+// to the newest must fill the pane, and one entry later must not.
+func TestMaxLogOffsetIsTheLastScreenful(t *testing.T) {
+	m := wrappedLogModel(12)
+	width, height := m.logWidth(), m.logHeight()
+
+	linesFrom := func(offset int) int {
+		lines := 0
+		for _, event := range m.log[offset:] {
+			lines += len(entryFor(event).render(width))
+		}
+		return lines
+	}
+
+	bottom := m.maxLogOffset()
+	if got := linesFrom(bottom); got < height {
+		t.Errorf("the last screenful renders %d lines, want at least the pane's %d", got, height)
+	}
+	if bottom+1 < len(m.log) {
+		if got := linesFrom(bottom + 1); got >= height {
+			t.Errorf("offset %d still fills the pane (%d lines), so it is not the bottom", bottom+1, got)
+		}
+	}
+}
+
+// Short entries that never wrap must keep the cheap one-line-per-entry
+// arithmetic, so the fix for wrapping cannot cost the common case its bottom.
+func TestMaxLogOffsetWithUnwrappedEntries(t *testing.T) {
+	m := logModel(40)
+	if want := len(m.log) - m.logHeight(); m.maxLogOffset() != want {
+		t.Errorf("maxLogOffset = %d, want %d for entries that each fit one line", m.maxLogOffset(), want)
+	}
+}
