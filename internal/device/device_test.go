@@ -57,22 +57,113 @@ func TestVendorLabel(t *testing.T) {
 	}
 }
 
+// withLatency builds a device carrying the given round-trip samples. The MAC
+// is burned-in so the randomized-MAC rule doesn't pre-empt the measurement.
+func withLatency(samples ...float64) Device {
+	d := Device{MAC: net.HardwareAddr{0x00, 0x11, 0x22, 0x33, 0x44, 0x55}, LatencyMS: -1}
+	for _, sample := range samples {
+		d.RecordLatency(sample)
+		d.LatencyMS = sample
+	}
+	return d
+}
+
+func randomizedMAC() net.HardwareAddr {
+	return net.HardwareAddr{0x02, 0x11, 0x22, 0x33, 0x44, 0x55}
+}
+
 func TestConnectionHeuristic(t *testing.T) {
+	wirelessObserver := withLatency(0.2, 0.3, 0.25, 0.4)
+	wirelessObserver.LocalWireless = true
+
+	self := withLatency(0.1, 0.1, 0.1)
+	self.IsSelf = true
+
+	phone := withLatency(2.49, 2.5, 2.6)
+	phone.MAC = randomizedMAC()
+
 	cases := []struct {
 		name string
 		d    Device
 		want Connection
 	}{
-		{"wired sub-millisecond", Device{LatencyMS: 0.3}, ConnEthernet},
-		{"wifi typical", Device{LatencyMS: 15.2}, ConnWiFi},
-		{"ambiguous middle", Device{LatencyMS: 5}, ConnUnknown},
-		{"unmeasured", Device{LatencyMS: -1}, ConnUnknown},
-		{"self is not classified", Device{LatencyMS: 0.1, IsSelf: true}, ConnUnknown},
+		{"wired: sub-millisecond and steady", withLatency(0.19, 0.3, 0.25, 0.4), ConnEthernet},
+		{"wi-fi: slow floor", withLatency(12.1, 14.4), ConnWiFi},
+		{"unmeasured", withLatency(), ConnUnknown},
+		{"between the floors", withLatency(2.0, 2.1, 2.2), ConnUnknown},
+		{"self is not classified", self, ConnUnknown},
+		{"a randomized MAC is a Wi-Fi client whatever the latency", phone, ConnWiFi},
+		{"a wireless observer cannot tell the links apart", wirelessObserver, ConnUnknown},
 	}
 	for _, c := range cases {
 		if got := c.d.Connection(); got != c.want {
 			t.Errorf("%s: Connection = %q, want %q", c.name, got, c.want)
 		}
+	}
+}
+
+// The regression this heuristic exists for: a Wi-Fi station that has just
+// transmitted answers as fast as a wired host, so a single quick sample - or
+// several, if they all catch it awake - must never be read as Ethernet. What
+// gives it away is the spread once it has to wait for a beacon.
+func TestConnectionRejectsWiredClaimOnJitter(t *testing.T) {
+	jittery := withLatency(0.4, 0.5, 3.6)
+	if got := jittery.Connection(); got != ConnWiFi {
+		t.Errorf("Connection = %q, want %q: a 3.2ms spread is not a wired link", got, ConnWiFi)
+	}
+
+	// One fast sample is exactly what the old single-sample heuristic fell
+	// for; it is not enough to claim a wire.
+	single, pair := withLatency(0.19), withLatency(0.19, 0.2)
+	if got := single.Connection(); got != ConnUnknown {
+		t.Errorf("Connection = %q on a single sample, want %q", got, ConnUnknown)
+	}
+	if got := pair.Connection(); got != ConnUnknown {
+		t.Errorf("Connection = %q on two samples, want %q", got, ConnUnknown)
+	}
+}
+
+func TestLatencyRingKeepsTheMostRecentSamples(t *testing.T) {
+	// A slow Wi-Fi past, then enough fast samples to push every slow one out.
+	d := withLatency(50, 60, 70, 80, 0.2, 0.3, 0.25, 0.4, 0.35, 0.3, 0.2, 0.4)
+
+	floor, spread, samples := d.latency.profile()
+	if samples != latencyHistory {
+		t.Errorf("samples = %d, want %d", samples, latencyHistory)
+	}
+	if floor > 1 || spread > 1 {
+		t.Errorf("floor = %.2f, spread = %.2f: stale slow samples were not evicted", floor, spread)
+	}
+	if got := d.Connection(); got != ConnEthernet {
+		t.Errorf("Connection = %q, want %q once the ring holds only fast samples", got, ConnEthernet)
+	}
+}
+
+// A failed probe is not a measurement; recording it as one would poison the
+// floor and the spread alike.
+func TestRecordLatencyIgnoresFailedProbes(t *testing.T) {
+	d := withLatency(0.2, 0.3, 0.25)
+	d.RecordLatency(-1)
+
+	if _, _, samples := d.latency.profile(); samples != 3 {
+		t.Errorf("samples = %d, want 3: a failed probe was recorded", samples)
+	}
+}
+
+// A device that returns may be on a different link, so its history must not
+// outlive the disconnection.
+func TestForgetLatencyClearsTheHistory(t *testing.T) {
+	d := withLatency(0.2, 0.3, 0.25)
+	d.ForgetLatency()
+
+	if _, _, samples := d.latency.profile(); samples != 0 {
+		t.Errorf("samples = %d after ForgetLatency, want 0", samples)
+	}
+	if d.LatencyMS >= 0 {
+		t.Errorf("LatencyMS = %v after ForgetLatency, want a negative unknown", d.LatencyMS)
+	}
+	if got := d.Connection(); got != ConnUnknown {
+		t.Errorf("Connection = %q after ForgetLatency, want %q", got, ConnUnknown)
 	}
 }
 

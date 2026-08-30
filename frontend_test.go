@@ -71,7 +71,12 @@ func TestDescribeDeviceIncludesLabelWhenItAddsInformation(t *testing.T) {
 // When the only label is the IP itself, repeating it would read as
 // "192.168.18.5 (192.168.18.5)".
 func TestDescribeDeviceOmitsRedundantLabel(t *testing.T) {
-	got := describeDevice(eventFor(monitor.EventJoin, samplePeer()))
+	// A burned-in MAC we cannot attribute leaves nothing to say beyond the
+	// IP. A randomized one would itself be a signal and earn a label.
+	anonymous := samplePeer()
+	anonymous.MAC = net.HardwareAddr{0x00, 0x11, 0x22, 0x33, 0x44, 0x55}
+
+	got := describeDevice(eventFor(monitor.EventJoin, anonymous))
 	if strings.Contains(got, "(") {
 		t.Errorf("describeDevice = %q, want no redundant parenthetical", got)
 	}

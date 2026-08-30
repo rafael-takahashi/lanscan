@@ -212,6 +212,49 @@ Two details worth knowing before touching this code:
   device per sweep. An empty LINK/LAT column is otherwise indistinguishable
   from a device that simply hasn't been measured yet.
 
+## Inferring the link type
+
+Wi-Fi's signature is **variance, not slowness**. A station that has just
+transmitted answers in 1–3 ms, as fast as a wired host; the same station
+answers in 15 ms once it has to wait for the next beacon to wake. So a single
+round trip cannot tell the links apart, and reading one as if it could labels
+phones "Ethernet" whenever the ping happens to catch them awake.
+
+`Connection()` therefore reasons over a small ring of recent samples — free,
+since every sweep pings anyway — and lets two structural signals outrank the
+measurement entirely.
+
+```mermaid
+flowchart TD
+    START["Connection()"] --> SELF{"IsSelf?"}
+    SELF -- yes --> UNK["— (unknown)"]
+    SELF -- no --> RAND{"randomized MAC?"}
+    RAND -- yes --> WIFI["Wi-Fi"]
+    RAND -- no --> OBS{"we observe from<br/>a wireless interface?"}
+    OBS -- yes --> UNK
+    OBS -- no --> PROFILE["latency profile:<br/>floor = min, spread = max − min"]
+
+    PROFILE --> SLOW{"floor ≥ 3 ms<br/>or spread ≥ 2 ms?"}
+    SLOW -- yes --> WIFI
+    SLOW -- no --> TIGHT{"≥ 3 samples,<br/>floor ≤ 1 ms, spread ≤ 1 ms?"}
+    TIGHT -- yes --> ETH["Ethernet"]
+    TIGHT -- no --> UNK
+```
+
+The two shortcuts are worth stating plainly:
+
+- **A randomized MAC is a Wi-Fi client by construction.** MAC randomization is
+  an 802.11 privacy feature; wired NICs don't do it. Asserting "Ethernet" for
+  an address we simultaneously label "randomized" is self-contradictory.
+- **A wireless observer cannot classify anything.** Our own radio's jitter is
+  in every measurement we take, so on a laptop the numbers carry no signal and
+  the column stays empty rather than lying.
+
+The floor (the best the path ever managed) approximates the link's true cost;
+the spread is what exposes power-save cycling. Real wired hosts on a LAN sit at
+0.1–0.6 ms with almost no variation, which is why a wired claim needs both a
+sub-millisecond floor *and* three samples to back it.
+
 ## Front ends
 
 Both consume the same `Events()` channel; the TUI additionally polls

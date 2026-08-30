@@ -53,8 +53,16 @@ type Device struct {
 	LastSeen  time.Time
 	Misses    int // consecutive sweeps missed; drives offline debounce
 
-	LatencyMS float64 // <0 when unknown
+	LatencyMS float64 // most recent sample; <0 when unknown
 	TTL       int     // 0 when unknown
+	// latency holds recent samples because a single round trip cannot tell
+	// the link types apart: an awake Wi-Fi station answers as fast as a wired
+	// host, and only betrays itself across several measurements.
+	latency latencyRing
+
+	// LocalWireless records that we observe from a wireless interface, which
+	// puts our own radio's jitter into every measurement we take.
+	LocalWireless bool
 
 	OSGuess   string
 	OpenPorts []Port
@@ -115,25 +123,103 @@ func (d *Device) VendorDetail() string {
 	return d.VendorLabel()
 }
 
-// Latency thresholds for the link-type heuristic. Wired paths on a LAN answer
-// in well under a millisecond; Wi-Fi consistently lands in the tens of ms.
+// latencyHistory is how many recent samples the link heuristic reasons over.
+// Small enough to follow a device that switches links, large enough that one
+// quiet moment on Wi-Fi cannot pass for a wired floor.
+const latencyHistory = 8
+
+// latencyRing keeps the most recent round-trip times for one device. It is a
+// fixed array so a Device stays copyable by value, which the event and
+// snapshot paths rely on.
+type latencyRing struct {
+	samples [latencyHistory]float64
+	next    int
+	count   int
+}
+
+func (r *latencyRing) add(ms float64) {
+	r.samples[r.next] = ms
+	r.next = (r.next + 1) % latencyHistory
+	if r.count < latencyHistory {
+		r.count++
+	}
+}
+
+// profile reports the floor and the spread of the recorded samples. The floor
+// is the best the path ever managed, which is the closest thing we have to the
+// link's true cost; the spread is what separates the two link types.
+func (r *latencyRing) profile() (floor, spread float64, samples int) {
+	if r.count == 0 {
+		return 0, 0, 0
+	}
+	floor, ceiling := r.samples[0], r.samples[0]
+	for _, sample := range r.samples[:r.count] {
+		floor = min(floor, sample)
+		ceiling = max(ceiling, sample)
+	}
+	return floor, ceiling - floor, r.count
+}
+
+// RecordLatency files a successful measurement. Failed probes are not samples:
+// a timeout says nothing about the link's speed.
+func (d *Device) RecordLatency(ms float64) {
+	if ms < 0 {
+		return
+	}
+	d.latency.add(ms)
+}
+
+// ForgetLatency drops the history when a device goes offline, so a phone that
+// returns on a different link is not judged on how it behaved on the old one.
+func (d *Device) ForgetLatency() {
+	d.latency = latencyRing{}
+	d.LatencyMS = -1
+}
+
+// Thresholds for the link-type heuristic, in milliseconds. Wired paths on a
+// LAN answer in a fraction of a millisecond and barely vary; Wi-Fi scatters,
+// because a station that has to wait for the next beacon to wake answers many
+// times slower than the same station moments earlier.
 const (
-	ethernetMaxMS = 3.0
-	wifiMinMS     = 8.0
+	ethernetFloorMS  = 1.0
+	ethernetSpreadMS = 1.0
+	wifiFloorMS      = 3.0
+	wifiSpreadMS     = 2.0
 )
 
-// Connection infers the link type from round-trip latency. It deliberately
-// returns ConnUnknown in the gap between the thresholds rather than guessing.
+// minEthernetSamples is how many measurements a wired claim needs. One lucky
+// sample from an awake Wi-Fi station is indistinguishable from a wired host,
+// so a single reading may never assert Ethernet.
+const minEthernetSamples = 3
+
+// Connection infers the link type. Latency is only part of it: two structural
+// signals outrank any measurement, and where neither applies the heuristic
+// prefers ConnUnknown over a guess.
 func (d *Device) Connection() Connection {
 	switch {
 	case d.IsSelf:
 		return ConnUnknown
-	case d.LatencyMS < 0:
-		return ConnUnknown
-	case d.LatencyMS <= ethernetMaxMS:
-		return ConnEthernet
-	case d.LatencyMS >= wifiMinMS:
+	// MAC randomization is an 802.11 privacy feature - wired NICs do not do
+	// it - so the address itself settles the question.
+	case d.RandomizedMAC():
 		return ConnWiFi
+	// Our own radio's jitter lands in every measurement we take, which leaves
+	// nothing in the numbers to tell the two links apart.
+	case d.LocalWireless:
+		return ConnUnknown
+	}
+	return d.connectionFromLatency()
+}
+
+func (d *Device) connectionFromLatency() Connection {
+	floor, spread, samples := d.latency.profile()
+	switch {
+	case samples == 0:
+		return ConnUnknown
+	case floor >= wifiFloorMS || spread >= wifiSpreadMS:
+		return ConnWiFi
+	case samples >= minEthernetSamples && floor <= ethernetFloorMS && spread <= ethernetSpreadMS:
+		return ConnEthernet
 	default:
 		return ConnUnknown
 	}
@@ -200,7 +286,9 @@ func (d *Device) typeFromSilence() string {
 }
 
 func (d *Device) typeFromWeakSignals() string {
-	if d.RandomizedMAC() && d.Connection() == ConnWiFi {
+	// A randomized MAC is already a Wi-Fi client by construction; what stays
+	// uncertain is only whether it is a phone rather than a laptop.
+	if d.RandomizedMAC() {
 		return "Phone/tablet?"
 	}
 	// The OS family already carries its own uncertainty marker, and the TYPE

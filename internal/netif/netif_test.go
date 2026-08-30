@@ -2,6 +2,7 @@ package netif
 
 import (
 	"net/netip"
+	"os"
 	"testing"
 )
 
@@ -94,5 +95,22 @@ func TestPrefixMatches(t *testing.T) {
 func TestDetectRejectsBadSubnet(t *testing.T) {
 	if _, err := Detect("not-a-cidr"); err == nil {
 		t.Fatal("expected an error for a malformed subnet")
+	}
+}
+
+// Interface name prefixes (wlan, wlp) are conventions rather than guarantees,
+// so wireless detection has to come from sysfs.
+func TestIsWirelessAsksSysfs(t *testing.T) {
+	if _, err := os.Stat("/sys/class/net"); err != nil {
+		t.Skip("no sysfs network directory in this environment")
+	}
+	if isWireless("lo") {
+		t.Error("the loopback interface was reported as wireless")
+	}
+	if isWireless("wlan-does-not-exist") {
+		t.Error("a nonexistent interface was reported as wireless")
+	}
+	if got := wirelessSysfsPath("wlp3s0"); got != "/sys/class/net/wlp3s0/wireless" {
+		t.Errorf("wirelessSysfsPath = %q", got)
 	}
 }

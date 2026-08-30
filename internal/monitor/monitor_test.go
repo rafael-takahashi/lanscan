@@ -555,3 +555,73 @@ func TestSuccessfulPingReportsNothing(t *testing.T) {
 		t.Errorf("a successful ping produced events: %+v", events)
 	}
 }
+
+// wiredPeer has a burned-in MAC, so the link heuristic has to reach the
+// latency samples instead of settling the question from the address.
+func wiredPeer() *device.Device {
+	return &device.Device{
+		IP:        peerIP,
+		MAC:       net.HardwareAddr{0x30, 0x56, 0x0f, 0x1d, 0x1c, 0x4f},
+		Status:    device.Online,
+		LastSeen:  time.Now().Add(-time.Minute),
+		LatencyMS: -1,
+	}
+}
+
+// One sample cannot establish a link type, so applyProbe has to accumulate
+// them rather than only keeping the latest.
+func TestApplyProbeAccumulatesLatencySamples(t *testing.T) {
+	m, _, _ := newTestMonitor(fastConfig())
+	tracked := trackDevice(m, wiredPeer())
+
+	for _, sample := range []float64{0.19, 0.3, 0.24} {
+		m.applyProbe(probeResult{key: tracked.Key(), ping: &probe.PingResult{LatencyMS: sample}})
+	}
+
+	if got := tracked.Connection(); got != device.ConnEthernet {
+		t.Errorf("Connection = %q after three steady sub-millisecond samples, want %q",
+			got, device.ConnEthernet)
+	}
+}
+
+// A device that returns may be on a different link, so going offline has to
+// clear the history the heuristic reasons over.
+func TestGoingOfflineForgetsLatencyHistory(t *testing.T) {
+	cfg := fastConfig()
+	cfg.MissThreshold = 1
+	m, _, _ := newTestMonitor(cfg)
+	tracked := trackDevice(m, wiredPeer())
+	for _, sample := range []float64{0.19, 0.3, 0.24} {
+		m.applyProbe(probeResult{key: tracked.Key(), ping: &probe.PingResult{LatencyMS: sample}})
+	}
+
+	m.reconcile(time.Now())
+
+	if tracked.Status != device.Offline {
+		t.Fatalf("Status = %v, want offline", tracked.Status)
+	}
+	if got := tracked.Connection(); got != device.ConnUnknown {
+		t.Errorf("Connection = %q while offline, want %q", got, device.ConnUnknown)
+	}
+	if tracked.LatencyMS >= 0 {
+		t.Errorf("LatencyMS = %v while offline, want a negative unknown", tracked.LatencyMS)
+	}
+}
+
+// Measuring from a wireless interface puts our own radio's jitter into every
+// sample, which the device has to know to avoid claiming a wired link.
+func TestObservedDevicesInheritWirelessObserver(t *testing.T) {
+	wirelessIface := *testIface
+	wirelessIface.Wireless = true
+	m := New(&wirelessIface, mocks.NewScanner(16), mocks.NewProber(), fastConfig())
+
+	m.observe(context.Background(), scan.Sighting{IP: peerIP, MAC: peerMAC, At: time.Now()})
+
+	tracked := m.devices[(&device.Device{IP: peerIP, MAC: peerMAC}).Key()]
+	if tracked == nil {
+		t.Fatal("sighting did not create a device")
+	}
+	if !tracked.LocalWireless {
+		t.Error("device does not know it was observed from a wireless interface")
+	}
+}
