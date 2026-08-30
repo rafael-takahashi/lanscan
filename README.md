@@ -18,7 +18,7 @@ lanscan  192.168.18.0/24 on enp6s0                    5 online   7 known
 │ Ports  135/msrpc, 139/netbios-ssn, 445 ││                      │
 │ Seen   since 19:31:04 · 3s ago         ││                      │
 ╰────────────────────────────────────────╯╰──────────────────────╯
-tab pane · / filter · space watch · n notify · q quit
+tab pane · ^↑/^↓ page · / filter · space watch · n notify · q quit
 ```
 
 ## Install
