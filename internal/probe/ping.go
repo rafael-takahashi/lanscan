@@ -4,6 +4,7 @@ package probe
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/netip"
@@ -35,16 +36,47 @@ func Ping(ctx context.Context, ip netip.Addr, timeout time.Duration) (PingResult
 	if err != nil {
 		return PingResult{}, err
 	}
-	defer sock.conn.Close()
-
-	if err := sock.applyDeadline(ctx, timeout); err != nil {
-		return PingResult{}, err
+	result, err := sock.ping(ctx, ip, timeout)
+	// A raw socket can open cleanly and still refuse every send, which no
+	// amount of retrying on it will fix. The datagram socket is the same
+	// fallback dialICMP would have taken, just decided one step later.
+	if sock.raw && isSendFailure(err) {
+		return pingDatagram(ctx, ip, timeout)
 	}
-	sentAt, err := sock.sendEcho(ip)
+	return result, err
+}
+
+func pingDatagram(ctx context.Context, ip netip.Addr, timeout time.Duration) (PingResult, error) {
+	sock, err := dialDatagramICMP()
 	if err != nil {
 		return PingResult{}, err
 	}
-	return sock.awaitEchoReply(ctx, ip, sentAt)
+	return sock.ping(ctx, ip, timeout)
+}
+
+func (s icmpSocket) ping(ctx context.Context, ip netip.Addr, timeout time.Duration) (PingResult, error) {
+	defer s.conn.Close()
+
+	if err := s.applyDeadline(ctx, timeout); err != nil {
+		return PingResult{}, err
+	}
+	sentAt, err := s.sendEcho(ip)
+	if err != nil {
+		return PingResult{}, sendFailure{err: err}
+	}
+	return s.awaitEchoReply(ctx, ip, sentAt)
+}
+
+// sendFailure marks an error as coming from the write path. A socket that
+// cannot transmit at all is a different problem from an echo that simply went
+// unanswered, and only the former is worth re-dialling for.
+type sendFailure struct{ err error }
+
+func (e sendFailure) Error() string { return e.err.Error() }
+func (e sendFailure) Unwrap() error { return e.err }
+
+func isSendFailure(err error) bool {
+	return errors.As(err, &sendFailure{})
 }
 
 type icmpSocket struct {
@@ -65,6 +97,10 @@ func dialICMP() (icmpSocket, error) {
 	if sock, err := dialRawICMP(); err == nil {
 		return sock, nil
 	}
+	return dialDatagramICMP()
+}
+
+func dialDatagramICMP() (icmpSocket, error) {
 	conn, err := icmp.ListenPacket("udp4", "0.0.0.0")
 	if err != nil {
 		return icmpSocket{}, fmt.Errorf("no usable ICMP socket: %w", err)
@@ -102,10 +138,21 @@ func (s icmpSocket) sendEcho(ip netip.Addr) (time.Time, error) {
 	if err != nil {
 		return time.Time{}, err
 	}
-	dst := &net.UDPAddr{IP: net.IP(ip.AsSlice())}
 	sentAt := time.Now()
-	_, err = s.conn.WriteTo(wire, dst)
+	_, err = s.conn.WriteTo(wire, s.destination(ip))
 	return sentAt, err
+}
+
+// destination picks the address type the underlying connection accepts:
+// icmp.PacketConn forwards it verbatim, so a raw ip4:icmp socket (a
+// *net.IPConn) rejects a *net.UDPAddr with EINVAL, and the datagram socket (a
+// *net.UDPConn) rejects a *net.IPAddr the same way.
+func (s icmpSocket) destination(ip netip.Addr) net.Addr {
+	addr := net.IP(ip.AsSlice())
+	if s.raw {
+		return &net.IPAddr{IP: addr}
+	}
+	return &net.UDPAddr{IP: addr}
 }
 
 func (s icmpSocket) awaitEchoReply(ctx context.Context, ip netip.Addr, sentAt time.Time) (PingResult, error) {

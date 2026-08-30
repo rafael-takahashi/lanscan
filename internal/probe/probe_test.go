@@ -1,8 +1,14 @@
 package probe
 
 import (
+	"context"
+	"fmt"
+	"net"
 	"net/netip"
+	"os"
+	"syscall"
 	"testing"
+	"time"
 )
 
 func TestParseNmapXML(t *testing.T) {
@@ -196,5 +202,79 @@ func TestDialICMPAlwaysYieldsASocket(t *testing.T) {
 	defer sock.conn.Close()
 	if sock.conn == nil {
 		t.Fatal("dialICMP returned a nil connection with no error")
+	}
+}
+
+// Regression: icmp.PacketConn forwards the destination address to the
+// underlying connection untouched, so handing a *net.UDPAddr to a raw
+// ip4:icmp socket fails every write with EINVAL - which the monitor reports
+// as "latency probe failing" and leaves LINK/LAT empty forever.
+func TestDestinationMatchesSocketFamily(t *testing.T) {
+	ip := netip.MustParseAddr("192.168.18.1")
+
+	raw := icmpSocket{raw: true}.destination(ip)
+	ipAddr, ok := raw.(*net.IPAddr)
+	if !ok {
+		t.Fatalf("raw socket destination is %T, want *net.IPAddr", raw)
+	}
+	if !ipAddr.IP.Equal(net.IP(ip.AsSlice())) {
+		t.Errorf("raw destination = %v, want %v", ipAddr.IP, ip)
+	}
+
+	datagram := icmpSocket{}.destination(ip)
+	udpAddr, ok := datagram.(*net.UDPAddr)
+	if !ok {
+		t.Fatalf("datagram socket destination is %T, want *net.UDPAddr", datagram)
+	}
+	if !udpAddr.IP.Equal(net.IP(ip.AsSlice())) {
+		t.Errorf("datagram destination = %v, want %v", udpAddr.IP, ip)
+	}
+}
+
+// The end-to-end guard for the same bug: whichever socket the environment
+// grants us must actually accept a write. Under CAP_NET_RAW this exercises
+// the raw path, which is where the address-type mismatch lived.
+func TestSendEchoAcceptedBySocket(t *testing.T) {
+	sock, err := dialICMP()
+	if err != nil {
+		t.Skipf("no ICMP socket available in this environment: %v", err)
+	}
+	defer sock.conn.Close()
+
+	if _, err := sock.sendEcho(netip.MustParseAddr("127.0.0.1")); err != nil {
+		t.Fatalf("sendEcho on a raw=%v socket: %v", sock.raw, err)
+	}
+}
+
+// Only write-path errors may trigger the re-dial; an unanswered echo must not.
+func TestIsSendFailureDistinguishesWritePath(t *testing.T) {
+	if !isSendFailure(sendFailure{err: syscall.EINVAL}) {
+		t.Error("a wrapped write error was not recognised as a send failure")
+	}
+	if !isSendFailure(fmt.Errorf("ping: %w", sendFailure{err: syscall.EINVAL})) {
+		t.Error("a further-wrapped write error was not recognised as a send failure")
+	}
+	if isSendFailure(os.ErrDeadlineExceeded) {
+		t.Error("a read timeout was mistaken for a send failure")
+	}
+	if isSendFailure(nil) {
+		t.Error("nil was mistaken for a send failure")
+	}
+}
+
+// A raw socket that cannot send must not leave the latency column empty: Ping
+// re-dials on the datagram socket rather than surfacing the write error.
+func TestPingFallsBackWhenRawSocketCannotSend(t *testing.T) {
+	if _, err := dialRawICMP(); err != nil {
+		t.Skipf("no raw ICMP socket in this environment: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	// Loopback answers its own echo, so a working send resolves either way;
+	// what matters is that no send failure escapes Ping.
+	_, err := Ping(ctx, netip.MustParseAddr("127.0.0.1"), 500*time.Millisecond)
+	if isSendFailure(err) {
+		t.Fatalf("Ping surfaced a send failure instead of falling back: %v", err)
 	}
 }
