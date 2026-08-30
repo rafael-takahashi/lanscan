@@ -15,7 +15,7 @@ import (
 type Scanner interface {
 	Sightings() <-chan scan.Sighting
 	Listen(ctx context.Context) error
-	Sweep(ctx context.Context, spacing time.Duration) error
+	Sweep(ctx context.Context, targets []netip.Addr, spacing time.Duration) error
 }
 
 // Prober is the per-device enrichment the monitor depends on. Same reasoning

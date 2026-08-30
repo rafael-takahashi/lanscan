@@ -15,6 +15,11 @@ type Config struct {
 	MissThreshold int
 	// RequestSpacing paces the sweep's ARP requests.
 	RequestSpacing time.Duration
+	// DiscoveryBudget caps how long one tick may spend walking addresses we
+	// have never heard from. Known devices are always asked in full; only the
+	// walk is rationed, which is what makes a sweep cost the same on a /24 as
+	// on a /16.
+	DiscoveryBudget time.Duration
 	// ReplyGrace is how long after the last request we keep counting replies
 	// as belonging to that sweep.
 	ReplyGrace time.Duration
@@ -39,6 +44,7 @@ func DefaultConfig() Config {
 		SweepInterval:   10 * time.Second,
 		MissThreshold:   2,
 		RequestSpacing:  2 * time.Millisecond,
+		DiscoveryBudget: time.Second,
 		ReplyGrace:      2 * time.Second,
 		ProbeTimeout:    2 * time.Second,
 		HostnameRetry:   5 * time.Minute,

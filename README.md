@@ -87,10 +87,12 @@ would need.
 **Presence comes from ARP, not from `nmap` or `ping`.** A single raw socket
 does two jobs at once:
 
-- An **active sweep** broadcasts an ARP request for every address in the
-  subnet, every `-interval`. Requests are spaced 2ms apart, because handing
-  the kernel 254 frames at once makes Wi-Fi drop replies rather than deliver
-  them faster.
+- An **active sweep**, every `-interval`, broadcasts an ARP request to every
+  device already in the table plus a slice of the addresses never heard from.
+  Requests are spaced 2ms apart, because handing the kernel 254 frames at once
+  makes Wi-Fi drop replies rather than deliver them faster — which is why the
+  slice is rationed rather than covering the whole subnet, and why a sweep
+  costs the same on a /16 as on a /24.
 - A **passive listener** reads every ARP packet the interface sees. Devices
   announce themselves when they join, so joins usually appear *immediately*
   rather than on the next sweep.
