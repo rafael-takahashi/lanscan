@@ -361,7 +361,7 @@ func TestLogWithNothingToScrollKeepsOffsetAtZero(t *testing.T) {
 func TestLogPagingRespectsTheBottom(t *testing.T) {
 	m := logModel(40)
 	for i := 0; i < 20; i++ {
-		m.move(pageStep)
+		m.move(m.pageStep())
 	}
 
 	if m.logOff != m.maxLogOffset() {
@@ -441,5 +441,75 @@ func TestMaxLogOffsetWithUnwrappedEntries(t *testing.T) {
 	m := logModel(40)
 	if want := len(m.log) - m.logHeight(); m.maxLogOffset() != want {
 		t.Errorf("maxLogOffset = %d, want %d for entries that each fit one line", m.maxLogOffset(), want)
+	}
+}
+
+// A page must be worth the keystroke on a tall terminal and must not overshoot
+// a short one, so it is measured against the pane rather than fixed.
+func TestPageStepFollowsThePaneHeight(t *testing.T) {
+	tall, short := logModel(400), logModel(400)
+	tall.height, short.height = 60, 14
+
+	if tall.pageStep() <= short.pageStep() {
+		t.Errorf("page on a 60-line terminal = %d, not larger than %d on a 14-line one",
+			tall.pageStep(), short.pageStep())
+	}
+	if short.pageStep() >= short.logHeight() {
+		t.Errorf("page of %d entries does not fit the %d-line pane",
+			short.pageStep(), short.logHeight())
+	}
+}
+
+// Wrapped entries occupy several lines each, so far fewer of them fit a page
+// than the pane has lines. Counting entries as lines would page past unread
+// events.
+func TestPageStepCountsWrappedEntriesOnce(t *testing.T) {
+	m := wrappedLogModel(200)
+	m.logStick = false
+	m.focus = focusLog
+
+	if got := m.pageStep(); got >= m.logHeight() {
+		t.Errorf("page = %d entries, but only %d lines are visible and each entry wraps",
+			got, m.logHeight())
+	}
+}
+
+// The half page exists to move quickly while leaving context on screen; a half
+// that equals the whole page would defeat that.
+func TestHalfPageIsShorterThanAPage(t *testing.T) {
+	m := logModel(400)
+	if m.halfPageStep() >= m.pageStep() {
+		t.Errorf("half page = %d, page = %d", m.halfPageStep(), m.pageStep())
+	}
+	if m.halfPageStep() < 1 {
+		t.Error("half page does not move at all")
+	}
+}
+
+// A pane too small to page still has to move, or the binding is dead.
+func TestPageStepAlwaysMoves(t *testing.T) {
+	m := logModel(3)
+	m.height = minHeight
+	for _, pane := range []focus{focusDevices, focusLog} {
+		m.focus = pane
+		if m.pageStep() < 1 || m.halfPageStep() < 1 {
+			t.Errorf("focus %d: page = %d, half = %d", pane, m.pageStep(), m.halfPageStep())
+		}
+	}
+}
+
+// Paging the device pane must land inside the list, not past its end.
+func TestDevicePagingStaysInTheList(t *testing.T) {
+	m := Model{focus: focusDevices, width: 80, height: 30}
+	for i := 0; i < 30; i++ {
+		m.devices = append(m.devices, device.Device{IP: netip.AddrFrom4([4]byte{192, 168, 1, byte(i)})})
+	}
+	m = press(m, "pgdown")
+	if m.cursor < 1 || m.cursor >= len(m.devices) {
+		t.Errorf("cursor = %d after one page down over %d devices", m.cursor, len(m.devices))
+	}
+	m = press(m, "ctrl+u")
+	if m.cursor < 0 {
+		t.Errorf("cursor = %d after half a page up", m.cursor)
 	}
 }

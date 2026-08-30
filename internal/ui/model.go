@@ -227,8 +227,19 @@ func describe(d device.Device) string {
 	return s
 }
 
-// pageStep is how far pgup/pgdn travel in either pane.
-const pageStep = 10
+// pageStep is how far pgup/pgdn travel: one screenful of the focused pane,
+// less a line of overlap so the reader keeps a landmark across the jump. A
+// fixed step would undershoot a tall terminal and overshoot a short one.
+func (m Model) pageStep() int {
+	if m.focus == focusDevices {
+		return max(1, m.deviceRowsVisible()-1)
+	}
+	return max(1, m.logPageEntries()-1)
+}
+
+// halfPageStep backs ctrl+u/ctrl+d, which move far enough to be quick while
+// leaving half the screen in place to read against.
+func (m Model) halfPageStep() int { return max(1, m.pageStep()/2) }
 
 func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	key := msg.String()
@@ -290,10 +301,14 @@ func (m *Model) navigate(key string) {
 		m.move(-1)
 	case "down", "j":
 		m.move(1)
-	case "pgup":
-		m.move(-pageStep)
-	case "pgdown":
-		m.move(pageStep)
+	case "pgup", "ctrl+b":
+		m.move(-m.pageStep())
+	case "pgdown", "ctrl+f":
+		m.move(m.pageStep())
+	case "ctrl+u":
+		m.move(-m.halfPageStep())
+	case "ctrl+d":
+		m.move(m.halfPageStep())
 	case "home", "g":
 		m.moveToStart()
 	case "end", "G":
@@ -327,6 +342,25 @@ func (m Model) maxLogOffset() int {
 		}
 	}
 	return 0
+}
+
+// logPageEntries is how many entries the pane currently shows. A page has to
+// be counted in entries because that is the unit logOff advances in, while the
+// pane's capacity is in lines - a handful of wrapped errors fill it as
+// completely as a screenful of short joins.
+func (m Model) logPageEntries() int {
+	events, height, width := m.visibleLog(), m.logHeight(), m.logWidth()
+	top := m.logOff
+	if m.logStick {
+		top = m.maxLogOffset()
+	}
+	top = clamp(top, 0, max(0, len(events)-1))
+	lines, entries := 0, 0
+	for i := top; i < len(events) && lines < height; i++ {
+		lines += len(entryFor(events[i]).render(width))
+		entries++
+	}
+	return max(1, entries)
 }
 
 // scrollLog moves the log viewport. The offset is resynchronised with the
