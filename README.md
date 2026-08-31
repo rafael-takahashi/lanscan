@@ -122,14 +122,16 @@ Useful flags: `-interval` (sweep period, default 10s), `-miss-threshold`
 
 ## Run it in the background
 
+`-headless` drops the UI and prints one line per event, so the monitor can be
+supervised by whatever you already use:
+
 ```bash
-make service     # installs and enables a systemd *user* service
-journalctl --user -u lanscan -f
+lanscan -headless | tee -a ~/.local/state/lanscan.log
 ```
 
-A user service inherits the desktop session's DBus address, so `notify-send`
-works without the `DISPLAY` / `XDG_RUNTIME_DIR` juggling a system-wide unit
-would need.
+Desktop notifications go through `notify-send`, which needs the DBus address of
+your graphical session — so run it from within that session rather than as a
+system-wide daemon.
 
 ## How it works
 
