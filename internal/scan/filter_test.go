@@ -8,7 +8,7 @@ import (
 
 	"github.com/mdlayher/arp"
 
-	"lanscan/internal/netif"
+	"github.com/rafael-takahashi/lanscan/internal/netif"
 )
 
 func testFilter() sightingFilter {

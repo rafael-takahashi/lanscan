@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"lanscan/internal/device"
-	"lanscan/internal/monitor"
-	"lanscan/internal/notify"
+	"github.com/rafael-takahashi/lanscan/internal/device"
+	"github.com/rafael-takahashi/lanscan/internal/monitor"
+	"github.com/rafael-takahashi/lanscan/internal/notify"
 )
 
 // An empty list is the unnarrowed state, so it must watch everything - the

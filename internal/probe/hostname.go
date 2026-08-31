@@ -11,7 +11,7 @@ import (
 
 	"golang.org/x/net/dns/dnsmessage"
 
-	"lanscan/internal/device"
+	"github.com/rafael-takahashi/lanscan/internal/device"
 )
 
 const (

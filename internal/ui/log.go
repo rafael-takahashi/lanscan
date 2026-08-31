@@ -5,7 +5,7 @@ import (
 
 	"github.com/charmbracelet/lipgloss"
 
-	"lanscan/internal/monitor"
+	"github.com/rafael-takahashi/lanscan/internal/monitor"
 )
 
 // logIndent is the width of the "HH:MM:SS x " prefix. Continuation lines are

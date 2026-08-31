@@ -19,7 +19,7 @@ import (
 
 	"github.com/mdlayher/arp"
 
-	"lanscan/internal/netif"
+	"github.com/rafael-takahashi/lanscan/internal/netif"
 )
 
 // Sighting is one host observed on the wire.

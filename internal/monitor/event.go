@@ -3,7 +3,7 @@ package monitor
 import (
 	"time"
 
-	"lanscan/internal/device"
+	"github.com/rafael-takahashi/lanscan/internal/device"
 )
 
 type EventKind int

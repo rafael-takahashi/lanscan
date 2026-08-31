@@ -1,6 +1,6 @@
 package ui
 
-import "lanscan/internal/device"
+import "github.com/rafael-takahashi/lanscan/internal/device"
 
 // watchlist is the set of devices the user has singled out for attention. It
 // scopes two things: which devices keep being probed after they arrive, and

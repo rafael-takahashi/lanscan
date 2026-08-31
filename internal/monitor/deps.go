@@ -5,8 +5,8 @@ import (
 	"net/netip"
 	"time"
 
-	"lanscan/internal/probe"
-	"lanscan/internal/scan"
+	"github.com/rafael-takahashi/lanscan/internal/probe"
+	"github.com/rafael-takahashi/lanscan/internal/scan"
 )
 
 // Scanner is the host-discovery behaviour the monitor depends on. It is an

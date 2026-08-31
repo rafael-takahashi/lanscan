@@ -8,10 +8,10 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"lanscan/internal/device"
-	"lanscan/internal/monitor"
-	"lanscan/internal/netif"
-	"lanscan/internal/notify"
+	"github.com/rafael-takahashi/lanscan/internal/device"
+	"github.com/rafael-takahashi/lanscan/internal/monitor"
+	"github.com/rafael-takahashi/lanscan/internal/netif"
+	"github.com/rafael-takahashi/lanscan/internal/notify"
 )
 
 // focus identifies which pane receives navigation keys.

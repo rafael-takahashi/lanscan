@@ -6,8 +6,8 @@ import (
 	"sync"
 	"time"
 
-	"lanscan/internal/device"
-	"lanscan/internal/probe"
+	"github.com/rafael-takahashi/lanscan/internal/device"
+	"github.com/rafael-takahashi/lanscan/internal/probe"
 )
 
 // Prober is a substitute for monitor.Prober. Every result is configurable and

@@ -23,14 +23,43 @@ tab pane · ^↑/^↓ page · / filter · space watch · n notify · q quit
 
 ## Install
 
+Linux only — device discovery is built on an `AF_PACKET` ARP socket.
+
+### From source
+
 ```bash
 make install     # builds, installs to ~/.local/bin, grants CAP_NET_RAW
 ```
 
-`lanscan` opens a raw ARP socket, which needs `CAP_NET_RAW`. `make install`
-grants it with `setcap` so you never run the tool as root. If you build in
-place instead, run `make caps` — **the capability is attached to the file, so
-it must be re-applied after every rebuild.**
+### With go install
+
+```bash
+go install github.com/rafael-takahashi/lanscan@latest
+sudo setcap cap_net_raw+ep "$(command -v lanscan)"
+```
+
+### From a release archive
+
+Grab the tarball for your architecture from the [releases
+page](https://github.com/rafael-takahashi/lanscan/releases), then:
+
+```bash
+tar xzf lanscan_*_linux_amd64.tar.gz
+install -Dm755 lanscan ~/.local/bin/lanscan
+sudo setcap cap_net_raw+ep ~/.local/bin/lanscan
+```
+
+### About CAP_NET_RAW
+
+`lanscan` sends and reads raw Ethernet frames to speak ARP, which the kernel
+only allows with `CAP_NET_RAW`. Granting that one capability to the binary
+means the tool never has to run as root.
+
+`make install` and `make caps` apply it for you; the other two routes need the
+`setcap` line above, once, after installing. **The capability is attached to
+the file, so it must be re-applied after every rebuild, reinstall or upgrade**
+— including `go install` of a newer version. Without it, startup fails on
+opening the ARP socket.
 
 Optional: install `nmap` for the deep fingerprint of new devices, and
 `libnotify` for desktop notifications. Both are detected at runtime and the

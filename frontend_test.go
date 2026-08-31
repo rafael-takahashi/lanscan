@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"lanscan/internal/device"
-	"lanscan/internal/monitor"
+	"github.com/rafael-takahashi/lanscan/internal/device"
+	"github.com/rafael-takahashi/lanscan/internal/monitor"
 )
 
 func eventFor(kind monitor.EventKind, d device.Device) monitor.Event {

@@ -3,7 +3,7 @@ package monitor
 import (
 	"time"
 
-	"lanscan/internal/probe"
+	"github.com/rafael-takahashi/lanscan/internal/probe"
 )
 
 type Config struct {

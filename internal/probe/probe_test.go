@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"lanscan/internal/device"
+	"github.com/rafael-takahashi/lanscan/internal/device"
 	"net"
 	"net/netip"
 	"os"

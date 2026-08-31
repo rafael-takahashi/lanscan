@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"lanscan/internal/device"
-	"lanscan/internal/mocks"
-	"lanscan/internal/netif"
+	"github.com/rafael-takahashi/lanscan/internal/device"
+	"github.com/rafael-takahashi/lanscan/internal/mocks"
+	"github.com/rafael-takahashi/lanscan/internal/netif"
 )
 
 func ifaceWithPrefix(prefix string) *netif.Iface {

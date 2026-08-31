@@ -11,14 +11,12 @@ import (
 	"syscall"
 	"time"
 
-	"lanscan/internal/monitor"
-	"lanscan/internal/netif"
-	"lanscan/internal/notify"
-	"lanscan/internal/probe"
-	"lanscan/internal/scan"
+	"github.com/rafael-takahashi/lanscan/internal/monitor"
+	"github.com/rafael-takahashi/lanscan/internal/netif"
+	"github.com/rafael-takahashi/lanscan/internal/notify"
+	"github.com/rafael-takahashi/lanscan/internal/probe"
+	"github.com/rafael-takahashi/lanscan/internal/scan"
 )
-
-var version = "dev"
 
 // monitorShutdownGrace bounds how long we wait for the monitor goroutine to
 // unwind after the front end exits, so a wedged probe cannot hang the process.

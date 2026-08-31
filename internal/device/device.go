@@ -7,7 +7,7 @@ import (
 	"net/netip"
 	"time"
 
-	"lanscan/internal/oui"
+	"github.com/rafael-takahashi/lanscan/internal/oui"
 )
 
 // Status is a device's presence on the network.
