@@ -9,8 +9,8 @@ import (
 
 	"github.com/charmbracelet/lipgloss"
 
-	"lanscan/internal/device"
-	"lanscan/internal/monitor"
+	"github.com/rafael-takahashi/lanscan/internal/device"
+	"github.com/rafael-takahashi/lanscan/internal/monitor"
 )
 
 func TestWrapTextBreaksOnWordBoundaries(t *testing.T) {

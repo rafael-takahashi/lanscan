@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"lanscan/internal/scan"
+	"github.com/rafael-takahashi/lanscan/internal/scan"
 )
 
 // Scanner is a substitute for monitor.Scanner. Tests push sightings through

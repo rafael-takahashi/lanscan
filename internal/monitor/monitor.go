@@ -13,9 +13,9 @@ import (
 	"slices"
 	"time"
 
-	"lanscan/internal/device"
-	"lanscan/internal/netif"
-	"lanscan/internal/oui"
+	"github.com/rafael-takahashi/lanscan/internal/device"
+	"github.com/rafael-takahashi/lanscan/internal/netif"
+	"github.com/rafael-takahashi/lanscan/internal/oui"
 )
 
 const (

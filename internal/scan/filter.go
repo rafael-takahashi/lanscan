@@ -7,7 +7,7 @@ import (
 
 	"github.com/mdlayher/arp"
 
-	"lanscan/internal/netif"
+	"github.com/rafael-takahashi/lanscan/internal/netif"
 )
 
 // sightingFilter decides which ARP packets describe a host worth recording.

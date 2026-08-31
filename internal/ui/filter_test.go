@@ -10,8 +10,8 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"lanscan/internal/device"
-	"lanscan/internal/monitor"
+	"github.com/rafael-takahashi/lanscan/internal/device"
+	"github.com/rafael-takahashi/lanscan/internal/monitor"
 )
 
 func filterDeviceFixtures() []device.Device {

@@ -1,0 +1,66 @@
+version: 2
+
+project_name: lanscan
+
+before:
+  hooks:
+    - go mod tidy
+
+builds:
+  # internal/scan opens an AF_PACKET ARP socket through mdlayher/packet, which
+  # exists only on Linux, so there is nothing to cross-build for other systems.
+  - id: lanscan
+    main: .
+    binary: lanscan
+    env:
+      - CGO_ENABLED=0
+    goos: [linux]
+    goarch: [amd64, arm64]
+    ldflags:
+      - -s -w -X main.version={{ .Version }}
+
+archives:
+  - id: lanscan
+    formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - README.md
+      - systemd/lanscan.service
+
+checksum:
+  name_template: checksums.txt
+
+changelog:
+  use: github
+  sort: asc
+  groups:
+    - title: Features
+      regexp: '^feat(\(.+\))?!?:'
+      order: 0
+    - title: Fixes
+      regexp: '^fix(\(.+\))?!?:'
+      order: 1
+    - title: Other changes
+      order: 99
+  filters:
+    exclude:
+      - '^docs(\(.+\))?:'
+      - '^test(\(.+\))?:'
+      - '^chore(\(.+\))?:'
+
+release:
+  footer: |
+    ## Install
+
+    ```sh
+    go install github.com/rafael-takahashi/lanscan@{{ .Tag }}
+    ```
+
+    Or download the archive for your architecture and unpack it.
+
+    lanscan opens a raw ARP socket, so the binary needs `CAP_NET_RAW` before
+    the first run:
+
+    ```sh
+    sudo setcap cap_net_raw+ep "$(command -v lanscan)"
+    ```

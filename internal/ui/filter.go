@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"strings"
 
-	"lanscan/internal/device"
-	"lanscan/internal/monitor"
+	"github.com/rafael-takahashi/lanscan/internal/device"
+	"github.com/rafael-takahashi/lanscan/internal/monitor"
 )
 
 // filter is one pane's search state. The two panes keep separate filters

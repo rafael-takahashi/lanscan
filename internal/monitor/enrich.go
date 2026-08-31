@@ -4,8 +4,8 @@ import (
 	"context"
 	"time"
 
-	"lanscan/internal/device"
-	"lanscan/internal/probe"
+	"github.com/rafael-takahashi/lanscan/internal/device"
+	"github.com/rafael-takahashi/lanscan/internal/probe"
 )
 
 // enrichMode distinguishes a device we have just met from one we are merely

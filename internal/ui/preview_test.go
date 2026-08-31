@@ -10,9 +10,9 @@ import (
 
 	"github.com/charmbracelet/lipgloss"
 
-	"lanscan/internal/device"
-	"lanscan/internal/monitor"
-	"lanscan/internal/netif"
+	"github.com/rafael-takahashi/lanscan/internal/device"
+	"github.com/rafael-takahashi/lanscan/internal/monitor"
+	"github.com/rafael-takahashi/lanscan/internal/netif"
 )
 
 func mac(s string) net.HardwareAddr { m, _ := net.ParseMAC(s); return m }

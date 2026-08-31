@@ -2,7 +2,7 @@ BINARY  := lanscan
 PREFIX  ?= $(HOME)/.local
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 
-.PHONY: all build test vet fmt caps install uninstall service clean
+.PHONY: all build test vet fmt caps install uninstall service snapshot clean
 
 all: build
 
@@ -39,5 +39,11 @@ service: install
 	systemctl --user enable --now lanscan.service
 	@echo "Follow it with: journalctl --user -u lanscan -f"
 
+# Dry-run the release pipeline locally: same builds and archives the tag
+# workflow produces, without publishing anything.
+snapshot:
+	goreleaser release --snapshot --clean
+
 clean:
 	rm -f $(BINARY)
+	rm -rf dist

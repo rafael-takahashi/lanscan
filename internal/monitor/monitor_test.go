@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"lanscan/internal/device"
-	"lanscan/internal/mocks"
-	"lanscan/internal/netif"
-	"lanscan/internal/probe"
-	"lanscan/internal/scan"
+	"github.com/rafael-takahashi/lanscan/internal/device"
+	"github.com/rafael-takahashi/lanscan/internal/mocks"
+	"github.com/rafael-takahashi/lanscan/internal/netif"
+	"github.com/rafael-takahashi/lanscan/internal/probe"
+	"github.com/rafael-takahashi/lanscan/internal/scan"
 )
 
 func TestMocksSatisfyInterfaces(t *testing.T) {

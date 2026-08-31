@@ -7,7 +7,7 @@ import (
 
 	"github.com/charmbracelet/lipgloss"
 
-	"lanscan/internal/device"
+	"github.com/rafael-takahashi/lanscan/internal/device"
 )
 
 // Layout constants. The left pane gets the larger share because the device

@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"lanscan/internal/device"
-	"lanscan/internal/probe"
-	"lanscan/internal/scan"
+	"github.com/rafael-takahashi/lanscan/internal/device"
+	"github.com/rafael-takahashi/lanscan/internal/probe"
+	"github.com/rafael-takahashi/lanscan/internal/scan"
 )
 
 var (

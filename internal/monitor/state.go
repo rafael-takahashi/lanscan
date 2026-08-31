@@ -6,9 +6,9 @@ import (
 	"sort"
 	"time"
 
-	"lanscan/internal/device"
-	"lanscan/internal/oui"
-	"lanscan/internal/scan"
+	"github.com/rafael-takahashi/lanscan/internal/device"
+	"github.com/rafael-takahashi/lanscan/internal/oui"
+	"github.com/rafael-takahashi/lanscan/internal/scan"
 )
 
 // addSelf seeds the table with this machine, which never answers its own ARP

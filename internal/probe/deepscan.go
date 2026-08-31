@@ -10,7 +10,7 @@ import (
 	"sort"
 	"strconv"
 
-	"lanscan/internal/device"
+	"github.com/rafael-takahashi/lanscan/internal/device"
 )
 
 // DeepScan is the expensive one-shot fingerprint: service versions and, where

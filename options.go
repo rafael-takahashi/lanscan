@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"time"
 
-	"lanscan/internal/monitor"
-	"lanscan/internal/probe"
+	"github.com/rafael-takahashi/lanscan/internal/monitor"
+	"github.com/rafael-takahashi/lanscan/internal/probe"
 )
 
 type options struct {
