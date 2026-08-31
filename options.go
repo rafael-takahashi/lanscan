@@ -51,7 +51,7 @@ func registerFlags() commandFlags {
 		noNotify:    flag.Bool("no-notify", false, "don't send desktop notifications"),
 		noDeepScan:  flag.Bool("no-deep-scan", false, "skip the one-shot nmap fingerprint of new devices"),
 		nmapSudo:    flag.Bool("nmap-sudo", false, "run nmap via sudo -n, needed for OS detection when not root"),
-		headless:    flag.Bool("headless", false, "run without the TUI, logging events to stdout (for systemd)"),
+		headless:    flag.Bool("headless", false, "run without the TUI, logging events to stdout"),
 		showVersion: flag.Bool("version", false, "print version and exit"),
 	}
 }

@@ -23,8 +23,8 @@ func runTUI(ctx context.Context, mon *monitor.Monitor, ifi *netif.Iface, notifie
 	return err
 }
 
-// runHeadless is the systemd-friendly mode: no terminal UI, just a line per
-// event on stdout plus the same desktop notifications.
+// runHeadless drops the terminal UI for a line per event on stdout, so the
+// monitor can be piped, logged or supervised, with the same notifications.
 func runHeadless(ctx context.Context, mon *monitor.Monitor, ifi *netif.Iface,
 	notifier notify.Notifier, cfg monitor.Config) error {
 	fmt.Println(headlessBanner(ifi, cfg))

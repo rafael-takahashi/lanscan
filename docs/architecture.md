@@ -214,7 +214,7 @@ Both consume the same `Events()` channel; the TUI additionally polls
 never touches the device map.
 
 - **TUI** (`internal/ui`) — Bubbletea: device table, event log, detail pane.
-- **Headless** (`--headless`) — one line per event on stdout, for systemd.
+- **Headless** (`--headless`) — one line per event on stdout.
 
 `emit` drops events rather than blocking when nobody is draining the log, so a
 stalled front end can never wedge the state machine.
